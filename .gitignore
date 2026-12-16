@@ -1,0 +1,31 @@
+# Entorno y secretos (solo se versiona el ejemplo)
+.env
+.env.*
+!.env.example
+
+# Dependencias y builds
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+
+# Binarios compilados
+backend/bin/
+backend/tmp/
+backend/api
+*.exe
+*.test
+*.out
+*.o
+*.so
+
+# Volúmenes / datos locales
+postgres_data/
+pgdata/
+data/
+
+# Logs y sistema
+*.log
+.DS_Store
+.idea/
+.vscode/
