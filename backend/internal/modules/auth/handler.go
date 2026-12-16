@@ -185,8 +185,13 @@ func (h *Handler) setSessionCookie(w http.ResponseWriter, token string, remember
 		SameSite: http.SameSiteLaxMode,
 	}
 	if rememberMe {
+		// Cookie persistente: sobrevive al cierre del navegador durante 30 dias.
 		cookie.MaxAge = int(h.cfg.RememberSessionTTL.Seconds())
-		cookie.Expires = time.Now().Add(h.cfg.RememberSessionTTL)
+		cookie.Expires = time.Now().UTC().Add(h.cfg.RememberSessionTTL)
+	} else {
+		// Cookie de sesion volatil: sin Max-Age ni Expires el navegador la borra al cerrarse.
+		cookie.MaxAge = 0
+		cookie.Expires = time.Time{}
 	}
 	http.SetCookie(w, cookie)
 }
@@ -197,7 +202,7 @@ func (h *Handler) clearSessionCookie(w http.ResponseWriter) {
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,
-		Expires:  time.Unix(1, 0),
+		Expires:  time.Unix(0, 0),
 		HttpOnly: true,
 		Secure:   h.cfg.CookieSecure,
 		SameSite: http.SameSiteLaxMode,

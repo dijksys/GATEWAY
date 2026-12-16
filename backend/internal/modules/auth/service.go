@@ -256,7 +256,7 @@ func (s *Service) createSession(ctx context.Context, userID string, rememberMe b
 		return "", err
 	}
 
-	expiresAt := time.Now().Add(s.cfg.SessionDuration(rememberMe))
+	expiresAt := time.Now().UTC().Add(s.cfg.SessionDuration(rememberMe))
 	if _, err := s.repo.CreateSession(ctx, userID, tokenHash, rememberMe, userAgent, expiresAt); err != nil {
 		return "", err
 	}

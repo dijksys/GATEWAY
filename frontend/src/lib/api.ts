@@ -94,7 +94,13 @@ export const api = {
     remember_me: boolean;
     turnstile_token: string;
   }) {
-    return request<AuthResponse>("/auth/register/verify-otp", "POST", input);
+    return request<AuthResponse>("/auth/register/verify-otp", "POST", {
+      full_name: input.full_name,
+      email: input.email,
+      code: input.code,
+      remember_me: Boolean(input.remember_me),
+      turnstile_token: input.turnstile_token,
+    });
   },
   requestLoginOtp(input: { email: string; turnstile_token: string }) {
     return request<OtpRequestResponse>("/auth/login/request-otp", "POST", input);
@@ -105,7 +111,12 @@ export const api = {
     remember_me: boolean;
     turnstile_token: string;
   }) {
-    return request<AuthResponse>("/auth/login/verify-otp", "POST", input);
+    return request<AuthResponse>("/auth/login/verify-otp", "POST", {
+      email: input.email,
+      code: input.code,
+      remember_me: Boolean(input.remember_me),
+      turnstile_token: input.turnstile_token,
+    });
   },
   me() {
     return request<AuthResponse>("/auth/me");

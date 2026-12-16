@@ -2,28 +2,16 @@ import type { ReactNode } from "react";
 import { AlertCircle, CheckCircle2 } from "lucide-react";
 
 interface AuthLayoutProps {
-  icon: ReactNode;
   title: string;
   subtitle?: ReactNode;
-  tone?: "dark" | "success";
   children: ReactNode;
 }
 
-export function AuthLayout({ icon, title, subtitle, tone = "dark", children }: AuthLayoutProps) {
-  const iconTone =
-    tone === "success"
-      ? "border border-emerald-100 bg-emerald-50 text-emerald-600 shadow-sm"
-      : "bg-zinc-900 text-white shadow-sm";
-
+export function AuthLayout({ title, subtitle, children }: AuthLayoutProps) {
   return (
     <div className="flex min-h-screen items-center justify-center bg-zinc-50 px-4 py-12">
-      <main className="w-full max-w-md rounded-3xl border border-zinc-200/80 bg-white px-6 py-8 shadow-sm sm:px-8 sm:py-10">
+      <main className="w-full max-w-md rounded-3xl border border-zinc-200/80 bg-white px-6 py-8 shadow-sm sm:px-8 sm:py-9">
         <header className="text-center">
-          <div
-            className={`mx-auto mb-5 flex h-12 w-12 items-center justify-center rounded-2xl ${iconTone}`}
-          >
-            {icon}
-          </div>
           <h1 className="text-center text-2xl font-semibold tracking-tight text-zinc-900">
             {title}
           </h1>

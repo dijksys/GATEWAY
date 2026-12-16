@@ -42,7 +42,9 @@ func Load() Config {
 		OTPExpiry:          10 * time.Minute,
 		OTPCooldown:        60 * time.Second,
 		OTPMaxAttempts:     5,
-		SessionTTL:         24 * time.Hour,
+		// Sesion de navegador (remember_me=false): respaldo corto en servidor.
+		SessionTTL: 12 * time.Hour,
+		// Sesion recordada (remember_me=true): 30 dias.
 		RememberSessionTTL: 30 * 24 * time.Hour,
 	}
 }

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { CheckCircle2, Loader2, LogOut } from "lucide-react";
+import { Loader2, LogOut } from "lucide-react";
 import { AuthLayout, secondaryButtonClass } from "../components/AuthLayout";
 import { useAuth } from "../context/AuthContext";
 
@@ -24,8 +24,6 @@ export default function ContinuePage() {
 
   return (
     <AuthLayout
-      tone="success"
-      icon={<CheckCircle2 className="h-5 w-5" />}
       title="Desde aqui puedes seguir construyendo"
       subtitle="Tu identidad está verificada y tu sesión está activa."
     >
