@@ -176,7 +176,7 @@ export function TurnstileWidget({
 
   if (appearance === "interaction-only") {
     return (
-      <div className={className}>
+      <div className={className} data-turnstile-appearance={appearance}>
         <div className="flex justify-center">
           <div ref={containerRef} className="w-full max-w-[320px]" />
         </div>
@@ -190,16 +190,16 @@ export function TurnstileWidget({
   }
 
   return (
-    <div className={className}>
-      <div className="my-1 flex justify-center">
-        <div className="relative min-h-[68px] w-full max-w-[320px] overflow-hidden rounded-xl border border-zinc-200/80 bg-white p-1.5">
+    <div className={className} data-turnstile-appearance={appearance}>
+      <div className="flex justify-center">
+        <div className="relative min-h-[65px] w-full max-w-[320px] overflow-hidden rounded-xl border border-zinc-200/80 bg-white">
           {!ready && !scriptError ? (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 bg-white text-xs text-zinc-400">
               <Loader2 className="h-4 w-4 animate-spin" />
               Cargando verificación…
             </div>
           ) : null}
-          <div ref={containerRef} className="flex min-h-[62px] w-full justify-center" />
+          <div ref={containerRef} className="flex min-h-[65px] w-full items-center justify-center" />
         </div>
       </div>
       {scriptError ? (

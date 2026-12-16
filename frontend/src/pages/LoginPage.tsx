@@ -106,6 +106,7 @@ export default function LoginPage() {
 
   const verifyBusy = otpStatus === "verifying" || otpStatus === "success";
   const awaitingTurnstile = otpStatus === "idle" && pendingCode !== null;
+  const hasStatus = otpStatus !== "idle" || awaitingTurnstile;
 
   const handleResend = async () => {
     if (cooldown > 0 || loading || !turnstileToken || verifyBusy) return;
@@ -231,23 +232,25 @@ export default function LoginPage() {
             />
           </div>
 
-          <TurnstileWidget
-            action="login"
-            onVerify={setTurnstileToken}
-            onExpire={clearTurnstile}
-            onError={clearTurnstile}
-            resetKey={turnstileResetKey}
-          />
+          <div>
+            <TurnstileWidget
+              action="login"
+              onVerify={setTurnstileToken}
+              onExpire={clearTurnstile}
+              onError={clearTurnstile}
+              resetKey={turnstileResetKey}
+            />
 
-          <button
-            type="submit"
-            className={primaryButtonClass}
-            disabled={loading || email.trim() === "" || !turnstileToken}
-          >
-            {loading ? <Loader2 className="size-4 animate-spin" /> : <Mail className="size-4" />}
-            Enviar código
-            {loading ? null : <ArrowRight className="size-4" />}
-          </button>
+            <button
+              type="submit"
+              className={`${primaryButtonClass} mt-3`}
+              disabled={loading || email.trim() === "" || !turnstileToken}
+            >
+              {loading ? <Loader2 className="size-4 animate-spin" /> : <Mail className="size-4" />}
+              Enviar código
+              {loading ? null : <ArrowRight className="size-4" />}
+            </button>
+          </div>
 
           <p className="text-center text-sm text-zinc-500">
             ¿No tienes cuenta?{" "}
@@ -257,9 +260,17 @@ export default function LoginPage() {
           </p>
         </form>
       ) : (
-        <div className="space-y-5">
-          {error ? <FormAlert>{error}</FormAlert> : null}
-          {notice && !error ? <FormAlert tone="success">{notice}</FormAlert> : null}
+        <div>
+          {error ? (
+            <div className="mb-5">
+              <FormAlert>{error}</FormAlert>
+            </div>
+          ) : null}
+          {notice && !error ? (
+            <div className="mb-5">
+              <FormAlert tone="success">{notice}</FormAlert>
+            </div>
+          ) : null}
 
           <OtpInput
             value={code}
@@ -269,7 +280,7 @@ export default function LoginPage() {
             autoFocus
           />
 
-          <label className="flex items-center justify-center gap-2.5 text-sm text-zinc-600">
+          <label className="mt-5 flex items-center justify-center gap-2.5 text-sm text-zinc-600">
             <input
               type="checkbox"
               checked={remember}
@@ -280,15 +291,21 @@ export default function LoginPage() {
             Recordarme en este dispositivo
           </label>
 
-          <TurnstileWidget
-            action="login_verify"
-            onVerify={setVerifyTurnstileToken}
-            onExpire={clearVerifyTurnstile}
-            onError={clearVerifyTurnstile}
-            resetKey={verifyResetKey}
-          />
+          <div className="mt-3">
+            <TurnstileWidget
+              action="login_verify"
+              onVerify={setVerifyTurnstileToken}
+              onExpire={clearVerifyTurnstile}
+              onError={clearVerifyTurnstile}
+              resetKey={verifyResetKey}
+            />
+          </div>
 
-          <div className="min-h-5 text-center text-sm" aria-live="polite">
+          {/* Sin altura reservada: solo ocupa espacio cuando hay un mensaje de estado. */}
+          <div
+            className={`text-center text-sm ${hasStatus ? "mt-3" : ""}`}
+            aria-live="polite"
+          >
             {otpStatus === "verifying" ? (
               <span className="inline-flex items-center gap-2 font-medium text-green-700">
                 <Loader2 className="size-4 animate-spin text-green-600" />
@@ -311,16 +328,7 @@ export default function LoginPage() {
             ) : null}
           </div>
 
-          <div className="flex flex-col items-center gap-2 text-sm">
-            {/* Widget invisible para el reenvio: request-otp exige un token con accion "login". */}
-            <TurnstileWidget
-              action="login"
-              appearance="interaction-only"
-              onVerify={setTurnstileToken}
-              onExpire={clearTurnstile}
-              onError={clearTurnstile}
-              resetKey={turnstileResetKey}
-            />
+          <div className="mt-3 flex flex-col items-center gap-2 text-sm">
             <button
               type="button"
               onClick={handleResend}
@@ -338,6 +346,16 @@ export default function LoginPage() {
               Usar otro correo
             </button>
           </div>
+
+          {/* Widget invisible para el reenvio: request-otp exige un token con accion "login". */}
+          <TurnstileWidget
+            action="login"
+            appearance="interaction-only"
+            onVerify={setTurnstileToken}
+            onExpire={clearTurnstile}
+            onError={clearTurnstile}
+            resetKey={turnstileResetKey}
+          />
         </div>
       )}
     </AuthLayout>
