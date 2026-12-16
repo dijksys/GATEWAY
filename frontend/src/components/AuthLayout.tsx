@@ -64,7 +64,7 @@ export function FormAlert({ tone = "error", children }: FormAlertProps) {
 export const labelClass = "mb-1.5 block text-sm font-medium text-zinc-700";
 
 export const inputClass =
-  "w-full rounded-xl border border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-900 outline-none transition placeholder:text-zinc-400 focus:border-green-600 focus:ring-4 focus:ring-green-600/15 disabled:cursor-not-allowed disabled:bg-zinc-50";
+  "w-full rounded-xl border border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-900 outline-none transition placeholder:text-zinc-400 focus:border-zinc-400 focus:ring-4 focus:ring-zinc-900/5 disabled:cursor-not-allowed disabled:bg-zinc-50";
 
 export const primaryButtonClass =
   "inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#00A859] px-4 py-3 text-sm font-medium text-white shadow-sm transition-colors hover:bg-[#00904C] active:bg-[#007D42] focus:outline-none focus-visible:ring-4 focus-visible:ring-[#00A859]/25 disabled:cursor-not-allowed disabled:bg-[#00A859]/45 disabled:text-white/90 disabled:shadow-none disabled:hover:bg-[#00A859]/45 disabled:active:bg-[#00A859]/45";

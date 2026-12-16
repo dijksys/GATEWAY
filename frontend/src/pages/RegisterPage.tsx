@@ -40,9 +40,14 @@ export default function RegisterPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [otpStatus, setOtpStatus] = useState<OtpStatus>("idle");
   const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [pendingCode, setPendingCode] = useState<string | null>(null);
   const [cooldown, setCooldown] = useState(0);
+  // Paso 1 (y reenvio invisible): accion "register".
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
+  // Paso 2 (verificacion del OTP): accion "register_verify", estado y resetKey independientes.
+  const [verifyTurnstileToken, setVerifyTurnstileToken] = useState("");
+  const [verifyResetKey, setVerifyResetKey] = useState(0);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -51,10 +56,16 @@ export default function RegisterPage() {
   }, [cooldown]);
 
   const clearTurnstile = useCallback(() => setTurnstileToken(""), []);
+  const clearVerifyTurnstile = useCallback(() => setVerifyTurnstileToken(""), []);
 
   const resetTurnstile = () => {
     setTurnstileToken("");
     setTurnstileResetKey((key) => key + 1);
+  };
+
+  const resetVerifyTurnstile = () => {
+    setVerifyTurnstileToken("");
+    setVerifyResetKey((key) => key + 1);
   };
 
   const requestCode = async (token: string): Promise<boolean> => {
@@ -86,21 +97,28 @@ export default function RegisterPage() {
     if (ok) {
       setStep("otp");
       setCode("");
+      setPendingCode(null);
       setOtpStatus("idle");
       setVerifyError(null);
+      // El widget del Paso 2 arranca con un resetKey propio y un token fresco.
+      resetVerifyTurnstile();
       setNotice("Te enviamos un código de 6 dígitos a tu correo.");
     }
   };
 
   const verifyBusy = otpStatus === "verifying" || otpStatus === "success";
+  const awaitingTurnstile = otpStatus === "idle" && pendingCode !== null;
 
   const handleResend = async () => {
     if (cooldown > 0 || loading || !turnstileToken || verifyBusy) return;
     setLoading(true);
     const ok = await requestCode(turnstileToken);
     setLoading(false);
+    // El token de verificacion tambien se renueva tras reenviar (evita reutilizar consumidos).
+    resetVerifyTurnstile();
     if (ok) {
       setCode("");
+      setPendingCode(null);
       setOtpStatus("idle");
       setVerifyError(null);
       setNotice("Te enviamos un nuevo código.");
@@ -109,16 +127,18 @@ export default function RegisterPage() {
 
   const handleCodeChange = (value: string) => {
     setCode(value);
+    setPendingCode(null);
     if (otpStatus === "error") setOtpStatus("idle");
     if (verifyError) setVerifyError(null);
     if (error) setError(null);
   };
 
-  const handleVerifyOtp = async (submittedCode: string) => {
+  const handleVerifyOtp = async (submittedCode: string, token: string) => {
     if (otpStatus === "verifying" || otpStatus === "success") return;
     setError(null);
     setNotice(null);
     setVerifyError(null);
+    setPendingCode(null);
     setOtpStatus("verifying");
     try {
       await api.verifyRegisterOtp({
@@ -126,22 +146,46 @@ export default function RegisterPage() {
         email: email.trim(),
         code: submittedCode,
         remember_me: remember,
+        turnstile_token: token,
       });
+      setVerifyTurnstileToken("");
       setOtpStatus("success");
       // Deja que las 6 casillas brinquen en cascada antes de refrescar la sesión y navegar.
       await new Promise((resolve) => window.setTimeout(resolve, SUCCESS_ANIMATION_MS));
       await refresh();
       navigate("/continue", { replace: true });
     } catch (err) {
+      // Token de un solo uso: se pide uno nuevo para el siguiente intento.
       setVerifyError(errorMessage(err));
       setOtpStatus("error");
+      resetVerifyTurnstile();
       resetTurnstile();
     }
   };
 
+  const handleOtpComplete = (completedCode: string) => {
+    if (otpStatus === "verifying" || otpStatus === "success") return;
+    if (verifyTurnstileToken) {
+      void handleVerifyOtp(completedCode, verifyTurnstileToken);
+    } else {
+      // El codigo ya esta completo; se validara solo cuando Turnstile entregue el token.
+      setPendingCode(completedCode);
+    }
+  };
+
+  // Si los 6 digitos se completaron antes que el token de Turnstile, valida en cuanto llega.
+  useEffect(() => {
+    if (!pendingCode || !verifyTurnstileToken || otpStatus !== "idle") return;
+    const codeToVerify = pendingCode;
+    setPendingCode(null);
+    void handleVerifyOtp(codeToVerify, verifyTurnstileToken);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingCode, verifyTurnstileToken, otpStatus]);
+
   const handleChangeDetails = () => {
     setStep("details");
     setCode("");
+    setPendingCode(null);
     setRemember(false);
     setError(null);
     setNotice(null);
@@ -149,6 +193,7 @@ export default function RegisterPage() {
     setOtpStatus("idle");
     setCooldown(0);
     resetTurnstile();
+    resetVerifyTurnstile();
   };
 
   return (
@@ -245,7 +290,7 @@ export default function RegisterPage() {
           <OtpInput
             value={code}
             onChange={handleCodeChange}
-            onComplete={handleVerifyOtp}
+            onComplete={handleOtpComplete}
             status={otpStatus}
             autoFocus
           />
@@ -260,6 +305,14 @@ export default function RegisterPage() {
             />
             Recordarme en este dispositivo
           </label>
+
+          <TurnstileWidget
+            action="register_verify"
+            onVerify={setVerifyTurnstileToken}
+            onExpire={clearVerifyTurnstile}
+            onError={clearVerifyTurnstile}
+            resetKey={verifyResetKey}
+          />
 
           <div className="min-h-5 text-center text-sm" aria-live="polite">
             {otpStatus === "verifying" ? (
@@ -276,9 +329,16 @@ export default function RegisterPage() {
                 {verifyError ?? "Código incorrecto o expirado"}
               </span>
             ) : null}
+            {awaitingTurnstile ? (
+              <span className="inline-flex items-center gap-2 font-medium text-zinc-500">
+                <Loader2 className="size-4 animate-spin text-zinc-400" />
+                Completando verificación de seguridad...
+              </span>
+            ) : null}
           </div>
 
           <div className="flex flex-col items-center gap-2 text-sm">
+            {/* Widget invisible para el reenvio: request-otp exige un token con accion "register". */}
             <TurnstileWidget
               action="register"
               appearance="interaction-only"

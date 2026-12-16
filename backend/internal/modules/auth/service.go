@@ -35,7 +35,7 @@ func NewService(repo *Repository, usersSvc *users.Service, sender mailer.EmailSe
 }
 
 func (s *Service) RequestRegisterOTP(ctx context.Context, in RegisterRequestOTPInput, clientIP string) error {
-	if err := s.verifyTurnstile(ctx, in.TurnstileToken, PurposeRegister, clientIP); err != nil {
+	if err := s.verifyTurnstile(ctx, in.TurnstileToken, TurnstileActionRegister, clientIP); err != nil {
 		return err
 	}
 
@@ -50,7 +50,7 @@ func (s *Service) RequestRegisterOTP(ctx context.Context, in RegisterRequestOTPI
 }
 
 func (s *Service) RequestLoginOTP(ctx context.Context, in LoginRequestOTPInput, clientIP string) error {
-	if err := s.verifyTurnstile(ctx, in.TurnstileToken, PurposeLogin, clientIP); err != nil {
+	if err := s.verifyTurnstile(ctx, in.TurnstileToken, TurnstileActionLogin, clientIP); err != nil {
 		return err
 	}
 
@@ -61,7 +61,8 @@ func (s *Service) RequestLoginOTP(ctx context.Context, in LoginRequestOTPInput, 
 	return s.issueOTP(ctx, user.Email, user.FullName, PurposeLogin)
 }
 
-// verifyTurnstile se ejecuta antes de cualquier consulta a la base de datos o envío de correo.
+// verifyTurnstile se ejecuta antes de cualquier consulta a la base de datos, envío de
+// correo, validación del hash OTP o incremento del contador de intentos.
 func (s *Service) verifyTurnstile(ctx context.Context, token, action, clientIP string) error {
 	if err := s.turnstile.Verify(ctx, token, action, clientIP); err != nil {
 		s.logger.Warn("turnstile verification failed", "action", action, "error", err)
@@ -70,7 +71,10 @@ func (s *Service) verifyTurnstile(ctx context.Context, token, action, clientIP s
 	return nil
 }
 
-func (s *Service) VerifyRegister(ctx context.Context, in RegisterVerifyInput, userAgent string) (users.User, string, error) {
+func (s *Service) VerifyRegister(ctx context.Context, in RegisterVerifyInput, userAgent, clientIP string) (users.User, string, error) {
+	if err := s.verifyTurnstile(ctx, in.TurnstileToken, TurnstileActionRegisterVerify, clientIP); err != nil {
+		return users.User{}, "", err
+	}
 	if err := s.verifyOTP(ctx, in.Email, PurposeRegister, in.Code); err != nil {
 		return users.User{}, "", err
 	}
@@ -89,7 +93,10 @@ func (s *Service) VerifyRegister(ctx context.Context, in RegisterVerifyInput, us
 	return user, token, nil
 }
 
-func (s *Service) VerifyLogin(ctx context.Context, in LoginVerifyInput, userAgent string) (users.User, string, error) {
+func (s *Service) VerifyLogin(ctx context.Context, in LoginVerifyInput, userAgent, clientIP string) (users.User, string, error) {
+	if err := s.verifyTurnstile(ctx, in.TurnstileToken, TurnstileActionLoginVerify, clientIP); err != nil {
+		return users.User{}, "", err
+	}
 	if err := s.verifyOTP(ctx, in.Email, PurposeLogin, in.Code); err != nil {
 		return users.User{}, "", err
 	}

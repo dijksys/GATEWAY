@@ -15,6 +15,15 @@ const (
 	PurposeRegister = "register"
 )
 
+// Acciones de Turnstile esperadas por cada endpoint. El widget del frontend
+// debe declarar exactamente la misma acción para que el token sea válido.
+const (
+	TurnstileActionLogin          = "login"
+	TurnstileActionRegister       = "register"
+	TurnstileActionLoginVerify    = "login_verify"
+	TurnstileActionRegisterVerify = "register_verify"
+)
+
 var (
 	ErrOTPNotFound     = errors.New("otp not found")
 	ErrInvalidOTP      = errors.New("invalid otp")
@@ -87,16 +96,18 @@ func (in RegisterRequestOTPInput) Validate() error {
 }
 
 type RegisterVerifyInput struct {
-	FullName   string `json:"full_name"`
-	Email      string `json:"email"`
-	Code       string `json:"code"`
-	RememberMe bool   `json:"remember_me"`
+	FullName       string `json:"full_name"`
+	Email          string `json:"email"`
+	Code           string `json:"code"`
+	RememberMe     bool   `json:"remember_me"`
+	TurnstileToken string `json:"turnstile_token"`
 }
 
 func (in *RegisterVerifyInput) Normalize() {
 	in.FullName = users.NormalizeFullName(in.FullName)
 	in.Email = users.NormalizeEmail(in.Email)
 	in.Code = strings.TrimSpace(in.Code)
+	in.TurnstileToken = strings.TrimSpace(in.TurnstileToken)
 }
 
 func (in RegisterVerifyInput) Validate() error {
@@ -130,14 +141,16 @@ func (in LoginRequestOTPInput) Validate() error {
 }
 
 type LoginVerifyInput struct {
-	Email      string `json:"email"`
-	Code       string `json:"code"`
-	RememberMe bool   `json:"remember_me"`
+	Email          string `json:"email"`
+	Code           string `json:"code"`
+	RememberMe     bool   `json:"remember_me"`
+	TurnstileToken string `json:"turnstile_token"`
 }
 
 func (in *LoginVerifyInput) Normalize() {
 	in.Email = users.NormalizeEmail(in.Email)
 	in.Code = strings.TrimSpace(in.Code)
+	in.TurnstileToken = strings.TrimSpace(in.TurnstileToken)
 }
 
 func (in LoginVerifyInput) Validate() error {

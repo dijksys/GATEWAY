@@ -51,7 +51,7 @@ func (h *Handler) VerifyRegisterOTP(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	user, token, err := h.svc.VerifyRegister(r.Context(), in, r.UserAgent())
+	user, token, err := h.svc.VerifyRegister(r.Context(), in, r.UserAgent(), middleware.ClientIP(r))
 	if err != nil {
 		h.writeError(w, r, err)
 		return
@@ -87,7 +87,7 @@ func (h *Handler) VerifyLoginOTP(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	user, token, err := h.svc.VerifyLogin(r.Context(), in, r.UserAgent())
+	user, token, err := h.svc.VerifyLogin(r.Context(), in, r.UserAgent(), middleware.ClientIP(r))
 	if err != nil {
 		h.writeError(w, r, err)
 		return
@@ -165,9 +165,7 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 		httpresp.Error(w, http.StatusTooManyRequests, "too_many_attempts", "Demasiados intentos fallidos. Solicita un nuevo código.")
 	case errors.Is(err, ErrInvalidSession):
 		httpresp.Error(w, http.StatusUnauthorized, "unauthorized", "Tu sesión expiró o no es válida.")
-	case errors.Is(err, security.ErrTurnstileMissingToken):
-		httpresp.Error(w, http.StatusBadRequest, "turnstile_required", "Completa la verificación de seguridad para continuar.")
-	case errors.Is(err, security.ErrTurnstileInvalid), errors.Is(err, security.ErrTurnstileActionMismatch):
+	case errors.Is(err, security.ErrTurnstileMissingToken), errors.Is(err, security.ErrTurnstileInvalid), errors.Is(err, security.ErrTurnstileActionMismatch):
 		httpresp.Error(w, http.StatusBadRequest, "turnstile_invalid", "Verificación de seguridad inválida o expirada. Inténtalo de nuevo.")
 	case errors.Is(err, security.ErrTurnstileUnavailable):
 		httpresp.Error(w, http.StatusServiceUnavailable, "turnstile_unavailable", "No se pudo completar la verificación de seguridad. Inténtalo de nuevo.")

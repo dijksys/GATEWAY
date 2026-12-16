@@ -83,8 +83,10 @@ function loadTurnstile(): Promise<void> {
   return window.__turnstileLoader;
 }
 
+export type TurnstileAction = "login" | "register" | "login_verify" | "register_verify";
+
 export interface TurnstileWidgetProps {
-  action: "login" | "register";
+  action: TurnstileAction;
   onVerify: (token: string) => void;
   onExpire: () => void;
   onError?: () => void;
