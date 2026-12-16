@@ -1,0 +1,9 @@
+.env
+.env.*
+bin/
+tmp/
+api
+*.test
+*.out
+*.log
+.git
