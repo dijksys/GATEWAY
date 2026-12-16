@@ -29,6 +29,8 @@ services:
       RESEND_API_KEY: ${RESEND_API_KEY:-dev_mock}
       RESEND_FROM_EMAIL: "${RESEND_FROM_EMAIL:-GATEWAY <onboarding@resend.dev>}"
       OTP_SECRET: ${OTP_SECRET:-dev-otp-secret-change-me}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-1x0000000000000000000000000000000AA}
+      TURNSTILE_ENABLED: ${TURNSTILE_ENABLED:-true}
       APP_ENV: ${APP_ENV:-development}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
@@ -49,6 +51,9 @@ services:
   frontend:
     build:
       context: ./frontend
+      args:
+        # Vite incrusta la site key en el bundle durante el build de la imagen.
+        VITE_TURNSTILE_SITE_KEY: ${VITE_TURNSTILE_SITE_KEY:-1x00000000000000000000AA}
     restart: unless-stopped
     environment:
       ALLOWED_HOSTS: "${ALLOWED_HOSTS:-a-415.win,.a-415.win,localhost,127.0.0.1}"

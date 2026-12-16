@@ -84,13 +84,13 @@ async function request<T>(path: string, method = "GET", body?: unknown): Promise
 }
 
 export const api = {
-  requestRegisterOtp(input: { full_name: string; email: string }) {
+  requestRegisterOtp(input: { full_name: string; email: string; turnstile_token: string }) {
     return request<OtpRequestResponse>("/auth/register/request-otp", "POST", input);
   },
   verifyRegisterOtp(input: { full_name: string; email: string; code: string; remember_me: boolean }) {
     return request<AuthResponse>("/auth/register/verify-otp", "POST", input);
   },
-  requestLoginOtp(input: { email: string }) {
+  requestLoginOtp(input: { email: string; turnstile_token: string }) {
     return request<OtpRequestResponse>("/auth/login/request-otp", "POST", input);
   },
   verifyLoginOtp(input: { email: string; code: string; remember_me: boolean }) {

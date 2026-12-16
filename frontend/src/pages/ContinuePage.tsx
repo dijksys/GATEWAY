@@ -25,7 +25,7 @@ export default function ContinuePage() {
   return (
     <AuthLayout
       tone="success"
-      icon={<CheckCircle2 className="size-6" />}
+      icon={<CheckCircle2 className="h-5 w-5" />}
       title="Desde aqui puedes seguir construyendo"
       subtitle="Tu identidad está verificada y tu sesión está activa."
     >

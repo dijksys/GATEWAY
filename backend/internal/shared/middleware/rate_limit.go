@@ -30,7 +30,7 @@ func NewRateLimiter(limit int, window time.Duration) *RateLimiter {
 
 func (rl *RateLimiter) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !rl.allow(clientIP(r)) {
+		if !rl.allow(ClientIP(r)) {
 			w.Header().Set("Retry-After", strconv.Itoa(int(rl.window.Seconds())))
 			httpresp.Error(w, http.StatusTooManyRequests, "rate_limited", "Demasiadas solicitudes. Espera un momento e intenta de nuevo.")
 			return
@@ -71,7 +71,8 @@ func (rl *RateLimiter) allow(key string) bool {
 	return true
 }
 
-func clientIP(r *http.Request) string {
+// ClientIP obtiene la IP del cliente para rate limit y Turnstile (remoteip).
+func ClientIP(r *http.Request) string {
 	if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
 		// El proxy de Vite añade la IP real al final; las entradas previas las controla el cliente.
 		parts := strings.Split(forwarded, ",")
@@ -79,6 +80,9 @@ func clientIP(r *http.Request) string {
 		if last != "" {
 			return last
 		}
+	}
+	if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
+		return realIP
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {

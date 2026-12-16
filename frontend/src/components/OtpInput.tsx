@@ -20,6 +20,9 @@ export function OtpInput({
 }: OtpInputProps) {
   const inputsRef = useRef<Array<HTMLInputElement | null>>([]);
   const digits = value.replace(/\D/g, "").slice(0, LENGTH);
+  // Fuente de verdad síncrona: el foco se mueve antes de que React re-renderice.
+  const digitsRef = useRef(digits);
+  digitsRef.current = digits;
 
   useEffect(() => {
     if (autoFocus) inputsRef.current[0]?.focus();
@@ -31,26 +34,31 @@ export function OtpInput({
     target?.select();
   };
 
+  const commit = (next: string, focusIndex: number) => {
+    digitsRef.current = next;
+    onChange(next);
+    focusAt(focusIndex);
+  };
+
   const handleChange = (index: number, event: ChangeEvent<HTMLInputElement>) => {
     const incoming = event.target.value.replace(/\D/g, "");
+    const current = digitsRef.current;
     if (!incoming) {
-      onChange(digits.slice(0, index) + digits.slice(index + 1));
+      commit(current.slice(0, index) + current.slice(index + 1), index);
       return;
     }
-    const next = (digits.slice(0, index) + incoming + digits.slice(index + 1)).slice(0, LENGTH);
-    onChange(next);
-    focusAt(incoming.length > 1 ? next.length - 1 : index + 1);
+    const next = (current.slice(0, index) + incoming + current.slice(index + 1)).slice(0, LENGTH);
+    commit(next, incoming.length > 1 ? next.length - 1 : index + 1);
   };
 
   const handleKeyDown = (index: number, event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Backspace") {
       event.preventDefault();
-      if (digits[index]) {
-        onChange(digits.slice(0, index) + digits.slice(index + 1));
-        focusAt(index);
+      const current = digitsRef.current;
+      if (current[index]) {
+        commit(current.slice(0, index) + current.slice(index + 1), index);
       } else if (index > 0) {
-        onChange(digits.slice(0, index - 1));
-        focusAt(index - 1);
+        commit(current.slice(0, index - 1), index - 1);
       }
       return;
     }
@@ -67,15 +75,15 @@ export function OtpInput({
     event.preventDefault();
     const pasted = event.clipboardData.getData("text").replace(/\D/g, "").slice(0, LENGTH);
     if (!pasted) return;
-    const start = pasted.length >= LENGTH ? 0 : Math.min(index, digits.length);
-    const next = (digits.slice(0, start) + pasted).slice(0, LENGTH);
-    onChange(next);
-    focusAt(Math.min(next.length, LENGTH - 1));
+    const current = digitsRef.current;
+    const start = pasted.length >= LENGTH ? 0 : Math.min(index, current.length);
+    const next = (current.slice(0, start) + pasted).slice(0, LENGTH);
+    commit(next, Math.min(next.length, LENGTH - 1));
   };
 
   const handleFocus = (index: number, event: FocusEvent<HTMLInputElement>) => {
-    if (index > digits.length) {
-      focusAt(digits.length);
+    if (index > digitsRef.current.length) {
+      focusAt(digitsRef.current.length);
       return;
     }
     event.currentTarget.select();

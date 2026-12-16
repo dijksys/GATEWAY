@@ -12,6 +12,7 @@ import (
 	"gateway/internal/modules/users"
 	"gateway/internal/shared/httpresp"
 	"gateway/internal/shared/middleware"
+	"gateway/internal/shared/security"
 )
 
 type Handler struct {
@@ -33,7 +34,7 @@ func (h *Handler) RequestRegisterOTP(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	if err := h.svc.RequestRegisterOTP(r.Context(), in); err != nil {
+	if err := h.svc.RequestRegisterOTP(r.Context(), in, middleware.ClientIP(r)); err != nil {
 		h.writeError(w, r, err)
 		return
 	}
@@ -69,7 +70,7 @@ func (h *Handler) RequestLoginOTP(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	if err := h.svc.RequestLoginOTP(r.Context(), in); err != nil {
+	if err := h.svc.RequestLoginOTP(r.Context(), in, middleware.ClientIP(r)); err != nil {
 		h.writeError(w, r, err)
 		return
 	}
@@ -164,6 +165,12 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 		httpresp.Error(w, http.StatusTooManyRequests, "too_many_attempts", "Demasiados intentos fallidos. Solicita un nuevo código.")
 	case errors.Is(err, ErrInvalidSession):
 		httpresp.Error(w, http.StatusUnauthorized, "unauthorized", "Tu sesión expiró o no es válida.")
+	case errors.Is(err, security.ErrTurnstileMissingToken):
+		httpresp.Error(w, http.StatusBadRequest, "turnstile_required", "Completa la verificación de seguridad para continuar.")
+	case errors.Is(err, security.ErrTurnstileInvalid), errors.Is(err, security.ErrTurnstileActionMismatch):
+		httpresp.Error(w, http.StatusBadRequest, "turnstile_invalid", "Verificación de seguridad inválida o expirada. Inténtalo de nuevo.")
+	case errors.Is(err, security.ErrTurnstileUnavailable):
+		httpresp.Error(w, http.StatusServiceUnavailable, "turnstile_unavailable", "No se pudo completar la verificación de seguridad. Inténtalo de nuevo.")
 	default:
 		h.svc.logger.Error("unhandled request error", "path", r.URL.Path, "error", err)
 		httpresp.Error(w, http.StatusInternalServerError, "internal_error", "Ocurrió un error inesperado. Intenta de nuevo.")

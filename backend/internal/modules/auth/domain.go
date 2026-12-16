@@ -65,13 +65,15 @@ func (e *ValidationError) Error() string {
 }
 
 type RegisterRequestOTPInput struct {
-	FullName string `json:"full_name"`
-	Email    string `json:"email"`
+	FullName       string `json:"full_name"`
+	Email          string `json:"email"`
+	TurnstileToken string `json:"turnstile_token"`
 }
 
 func (in *RegisterRequestOTPInput) Normalize() {
 	in.FullName = users.NormalizeFullName(in.FullName)
 	in.Email = users.NormalizeEmail(in.Email)
+	in.TurnstileToken = strings.TrimSpace(in.TurnstileToken)
 }
 
 func (in RegisterRequestOTPInput) Validate() error {
@@ -111,11 +113,13 @@ func (in RegisterVerifyInput) Validate() error {
 }
 
 type LoginRequestOTPInput struct {
-	Email string `json:"email"`
+	Email          string `json:"email"`
+	TurnstileToken string `json:"turnstile_token"`
 }
 
 func (in *LoginRequestOTPInput) Normalize() {
 	in.Email = users.NormalizeEmail(in.Email)
+	in.TurnstileToken = strings.TrimSpace(in.TurnstileToken)
 }
 
 func (in LoginRequestOTPInput) Validate() error {

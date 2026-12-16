@@ -10,20 +10,28 @@ interface AuthLayoutProps {
 }
 
 export function AuthLayout({ icon, title, subtitle, tone = "dark", children }: AuthLayoutProps) {
-  const iconStyles =
+  const iconTone =
     tone === "success"
-      ? "border border-emerald-100 bg-emerald-50 text-emerald-600"
-      : "bg-zinc-900 text-white";
+      ? "border border-emerald-100 bg-emerald-50 text-emerald-600 shadow-sm"
+      : "bg-zinc-900 text-white shadow-sm";
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-zinc-50 px-4 py-12">
       <main className="w-full max-w-md rounded-3xl border border-zinc-200/80 bg-white p-8 shadow-sm sm:p-10">
-        <div className={`mb-6 inline-flex size-11 items-center justify-center rounded-2xl ${iconStyles}`}>
-          {icon}
-        </div>
-        <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">{title}</h1>
-        {subtitle ? <p className="mt-2 text-sm leading-relaxed text-zinc-500">{subtitle}</p> : null}
-        <div className="mt-7 space-y-5">{children}</div>
+        <header className="text-center">
+          <div
+            className={`mx-auto mb-5 flex h-12 w-12 items-center justify-center rounded-2xl ${iconTone}`}
+          >
+            {icon}
+          </div>
+          <h1 className="text-center text-2xl font-semibold tracking-tight text-zinc-900">
+            {title}
+          </h1>
+          {subtitle ? (
+            <p className="mt-2 text-center text-sm leading-relaxed text-zinc-500">{subtitle}</p>
+          ) : null}
+        </header>
+        <div className="mt-7 space-y-5 text-left">{children}</div>
       </main>
     </div>
   );

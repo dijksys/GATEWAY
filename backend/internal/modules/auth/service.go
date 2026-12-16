@@ -15,24 +15,30 @@ import (
 )
 
 type Service struct {
-	repo   *Repository
-	users  *users.Service
-	sender mailer.EmailSender
-	cfg    config.Config
-	logger *slog.Logger
+	repo      *Repository
+	users     *users.Service
+	sender    mailer.EmailSender
+	turnstile security.TurnstileVerifier
+	cfg       config.Config
+	logger    *slog.Logger
 }
 
-func NewService(repo *Repository, usersSvc *users.Service, sender mailer.EmailSender, cfg config.Config, logger *slog.Logger) *Service {
+func NewService(repo *Repository, usersSvc *users.Service, sender mailer.EmailSender, turnstile security.TurnstileVerifier, cfg config.Config, logger *slog.Logger) *Service {
 	return &Service{
-		repo:   repo,
-		users:  usersSvc,
-		sender: sender,
-		cfg:    cfg,
-		logger: logger,
+		repo:      repo,
+		users:     usersSvc,
+		sender:    sender,
+		turnstile: turnstile,
+		cfg:       cfg,
+		logger:    logger,
 	}
 }
 
-func (s *Service) RequestRegisterOTP(ctx context.Context, in RegisterRequestOTPInput) error {
+func (s *Service) RequestRegisterOTP(ctx context.Context, in RegisterRequestOTPInput, clientIP string) error {
+	if err := s.verifyTurnstile(ctx, in.TurnstileToken, PurposeRegister, clientIP); err != nil {
+		return err
+	}
+
 	exists, err := s.users.ExistsByEmail(ctx, in.Email)
 	if err != nil {
 		return err
@@ -43,12 +49,25 @@ func (s *Service) RequestRegisterOTP(ctx context.Context, in RegisterRequestOTPI
 	return s.issueOTP(ctx, in.Email, in.FullName, PurposeRegister)
 }
 
-func (s *Service) RequestLoginOTP(ctx context.Context, in LoginRequestOTPInput) error {
+func (s *Service) RequestLoginOTP(ctx context.Context, in LoginRequestOTPInput, clientIP string) error {
+	if err := s.verifyTurnstile(ctx, in.TurnstileToken, PurposeLogin, clientIP); err != nil {
+		return err
+	}
+
 	user, err := s.users.FindByEmail(ctx, in.Email)
 	if err != nil {
 		return err
 	}
 	return s.issueOTP(ctx, user.Email, user.FullName, PurposeLogin)
+}
+
+// verifyTurnstile se ejecuta antes de cualquier consulta a la base de datos o envío de correo.
+func (s *Service) verifyTurnstile(ctx context.Context, token, action, clientIP string) error {
+	if err := s.turnstile.Verify(ctx, token, action, clientIP); err != nil {
+		s.logger.Warn("turnstile verification failed", "action", action, "error", err)
+		return err
+	}
+	return nil
 }
 
 func (s *Service) VerifyRegister(ctx context.Context, in RegisterVerifyInput, userAgent string) (users.User, string, error) {

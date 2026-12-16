@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowRight, Loader2, Mail } from "lucide-react";
@@ -10,6 +10,7 @@ import {
   primaryButtonClass,
 } from "../components/AuthLayout";
 import { OtpInput } from "../components/OtpInput";
+import { TurnstileWidget } from "../components/TurnstileWidget";
 import { useAuth } from "../context/AuthContext";
 import { api, ApiError } from "../lib/api";
 
@@ -33,6 +34,8 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [cooldown, setCooldown] = useState(0);
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -40,23 +43,37 @@ export default function LoginPage() {
     return () => window.clearTimeout(timer);
   }, [cooldown]);
 
-  const requestCode = async (): Promise<boolean> => {
+  const clearTurnstile = useCallback(() => setTurnstileToken(""), []);
+
+  const resetTurnstile = () => {
+    setTurnstileToken("");
+    setTurnstileResetKey((key) => key + 1);
+  };
+
+  const requestCode = async (token: string): Promise<boolean> => {
     setError(null);
     setNotice(null);
     try {
-      const response = await api.requestLoginOtp({ email: email.trim() });
+      const response = await api.requestLoginOtp({
+        email: email.trim(),
+        turnstile_token: token,
+      });
       setCooldown(response.resend_after);
       return true;
     } catch (err) {
       setError(errorMessage(err));
       return false;
+    } finally {
+      // Los tokens de Turnstile son de un solo uso: se descartan y se regenera el challenge.
+      resetTurnstile();
     }
   };
 
   const handleRequestCode = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!turnstileToken) return;
     setLoading(true);
-    const ok = await requestCode();
+    const ok = await requestCode(turnstileToken);
     setLoading(false);
     if (ok) {
       setStep("otp");
@@ -66,9 +83,9 @@ export default function LoginPage() {
   };
 
   const handleResend = async () => {
-    if (cooldown > 0 || loading) return;
+    if (cooldown > 0 || loading || !turnstileToken) return;
     setLoading(true);
-    const ok = await requestCode();
+    const ok = await requestCode(turnstileToken);
     setLoading(false);
     if (ok) {
       setCode("");
@@ -88,6 +105,7 @@ export default function LoginPage() {
       navigate("/continue", { replace: true });
     } catch (err) {
       setError(errorMessage(err));
+      resetTurnstile();
       setLoading(false);
     }
   };
@@ -99,11 +117,12 @@ export default function LoginPage() {
     setError(null);
     setNotice(null);
     setCooldown(0);
+    resetTurnstile();
   };
 
   return (
     <AuthLayout
-      icon={<Mail className="size-5" />}
+      icon={<Mail className="h-5 w-5" />}
       title={step === "email" ? "Inicia sesión" : "Revisa tu correo"}
       subtitle={
         step === "email" ? (
@@ -139,10 +158,18 @@ export default function LoginPage() {
             />
           </div>
 
+          <TurnstileWidget
+            action="login"
+            onVerify={setTurnstileToken}
+            onExpire={clearTurnstile}
+            onError={clearTurnstile}
+            resetKey={turnstileResetKey}
+          />
+
           <button
             type="submit"
             className={primaryButtonClass}
-            disabled={loading || email.trim() === ""}
+            disabled={loading || email.trim() === "" || !turnstileToken}
           >
             {loading ? <Loader2 className="size-4 animate-spin" /> : <Mail className="size-4" />}
             Enviar código
@@ -172,7 +199,7 @@ export default function LoginPage() {
             autoFocus
           />
 
-          <label className="flex items-center gap-2.5 text-sm text-zinc-600">
+          <label className="flex items-center justify-center gap-2.5 text-sm text-zinc-600">
             <input
               type="checkbox"
               checked={remember}
@@ -196,11 +223,19 @@ export default function LoginPage() {
             Verificar e iniciar sesión
           </button>
 
+          <TurnstileWidget
+            action="login"
+            onVerify={setTurnstileToken}
+            onExpire={clearTurnstile}
+            onError={clearTurnstile}
+            resetKey={turnstileResetKey}
+          />
+
           <div className="flex flex-col items-center gap-2 text-sm">
             <button
               type="button"
               onClick={handleResend}
-              disabled={loading || cooldown > 0}
+              disabled={loading || cooldown > 0 || !turnstileToken}
               className="font-medium text-zinc-900 hover:underline disabled:cursor-not-allowed disabled:text-zinc-400 disabled:no-underline"
             >
               {cooldown > 0 ? `Reenviar código en ${cooldown}s` : "Reenviar código"}

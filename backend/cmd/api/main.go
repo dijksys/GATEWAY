@@ -20,6 +20,7 @@ import (
 	"gateway/internal/shared/httpresp"
 	"gateway/internal/shared/mailer"
 	"gateway/internal/shared/middleware"
+	"gateway/internal/shared/security"
 )
 
 func main() {
@@ -52,11 +53,24 @@ func main() {
 		if !cfg.CookieSecure {
 			logger.Warn("COOKIE_SECURE is false in production: auth_session cookie will be sent over HTTP")
 		}
+		if cfg.TurnstileEnabled && cfg.UsingTestTurnstile() {
+			logger.Warn("TURNSTILE_SECRET_KEY is a Cloudflare test key; replace it with your real secret key in production")
+		}
+	}
+
+	var turnstileVerifier security.TurnstileVerifier = security.NewTurnstileVerifier(cfg.TurnstileSecretKey, 5*time.Second)
+	if !cfg.TurnstileEnabled {
+		if cfg.IsProduction() {
+			logger.Warn("TURNSTILE_ENABLED=false is ignored in production: Turnstile stays enabled")
+		} else {
+			logger.Warn("TURNSTILE_ENABLED=false: bypassing Turnstile verification (non-production only)")
+			turnstileVerifier = security.BypassTurnstileVerifier{}
+		}
 	}
 
 	usersSvc := users.NewService(users.NewRepository(pool))
 	sender := mailer.NewResendSender(cfg.ResendAPIKey, cfg.ResendFromEmail, logger)
-	authSvc := auth.NewService(auth.NewRepository(pool), usersSvc, sender, cfg, logger)
+	authSvc := auth.NewService(auth.NewRepository(pool), usersSvc, sender, turnstileVerifier, cfg, logger)
 	authHandler := auth.NewHandler(authSvc, cfg)
 
 	mux := http.NewServeMux()

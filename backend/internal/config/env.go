@@ -17,6 +17,9 @@ type Config struct {
 	CookieSecure    bool
 	FrontendOrigin  string
 
+	TurnstileSecretKey string
+	TurnstileEnabled   bool
+
 	OTPExpiry          time.Duration
 	OTPCooldown        time.Duration
 	OTPMaxAttempts     int
@@ -34,6 +37,8 @@ func Load() Config {
 		AppEnv:             getenv("APP_ENV", "development"),
 		CookieSecure:       getenvBool("COOKIE_SECURE", false),
 		FrontendOrigin:     getenv("FRONTEND_ORIGIN", "http://localhost:3000"),
+		TurnstileSecretKey: getenv("TURNSTILE_SECRET_KEY", "1x0000000000000000000000000000000AA"),
+		TurnstileEnabled:   getenvBool("TURNSTILE_ENABLED", true),
 		OTPExpiry:          10 * time.Minute,
 		OTPCooldown:        60 * time.Second,
 		OTPMaxAttempts:     5,
@@ -48,6 +53,13 @@ func (c Config) IsProduction() bool {
 
 func (c Config) UsingMockMailer() bool {
 	return c.ResendAPIKey == "" || c.ResendAPIKey == "dev_mock"
+}
+
+// UsingTestTurnstile indica si se configuró una de las secret keys oficiales de prueba de Cloudflare.
+func (c Config) UsingTestTurnstile() bool {
+	return strings.HasPrefix(c.TurnstileSecretKey, "1x0000000000") ||
+		strings.HasPrefix(c.TurnstileSecretKey, "2x0000000000") ||
+		strings.HasPrefix(c.TurnstileSecretKey, "3x0000000000")
 }
 
 func (c Config) SessionDuration(remember bool) time.Duration {
