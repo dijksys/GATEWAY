@@ -10,11 +10,15 @@ import {
   primaryButtonClass,
 } from "../components/AuthLayout";
 import { OtpInput } from "../components/OtpInput";
+import type { OtpStatus } from "../components/OtpInput";
 import { TurnstileWidget } from "../components/TurnstileWidget";
 import { useAuth } from "../context/AuthContext";
 import { api, ApiError } from "../lib/api";
 
 type Step = "email" | "otp";
+
+// 65 ms de stagger * 5 + 420 ms de animacion = 745 ms; se redondea a 800 ms.
+const SUCCESS_ANIMATION_MS = 800;
 
 function errorMessage(error: unknown): string {
   return error instanceof ApiError
@@ -33,6 +37,8 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [otpStatus, setOtpStatus] = useState<OtpStatus>("idle");
+  const [verifyError, setVerifyError] = useState<string | null>(null);
   const [cooldown, setCooldown] = useState(0);
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
@@ -78,35 +84,55 @@ export default function LoginPage() {
     if (ok) {
       setStep("otp");
       setCode("");
+      setOtpStatus("idle");
+      setVerifyError(null);
       setNotice("Te enviamos un código de 6 dígitos a tu correo.");
     }
   };
 
+  const verifyBusy = otpStatus === "verifying" || otpStatus === "success";
+
   const handleResend = async () => {
-    if (cooldown > 0 || loading || !turnstileToken) return;
+    if (cooldown > 0 || loading || !turnstileToken || verifyBusy) return;
     setLoading(true);
     const ok = await requestCode(turnstileToken);
     setLoading(false);
     if (ok) {
       setCode("");
+      setOtpStatus("idle");
+      setVerifyError(null);
       setNotice("Te enviamos un nuevo código.");
     }
   };
 
-  const handleVerify = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (code.length !== 6) return;
+  const handleCodeChange = (value: string) => {
+    setCode(value);
+    if (otpStatus === "error") setOtpStatus("idle");
+    if (verifyError) setVerifyError(null);
+    if (error) setError(null);
+  };
+
+  const handleVerifyOtp = async (submittedCode: string) => {
+    if (otpStatus === "verifying" || otpStatus === "success") return;
     setError(null);
     setNotice(null);
-    setLoading(true);
+    setVerifyError(null);
+    setOtpStatus("verifying");
     try {
-      await api.verifyLoginOtp({ email: email.trim(), code, remember_me: remember });
+      await api.verifyLoginOtp({
+        email: email.trim(),
+        code: submittedCode,
+        remember_me: remember,
+      });
+      setOtpStatus("success");
+      // Deja que las 6 casillas brinquen en cascada antes de refrescar la sesión y navegar.
+      await new Promise((resolve) => window.setTimeout(resolve, SUCCESS_ANIMATION_MS));
       await refresh();
       navigate("/continue", { replace: true });
     } catch (err) {
-      setError(errorMessage(err));
+      setVerifyError(errorMessage(err));
+      setOtpStatus("error");
       resetTurnstile();
-      setLoading(false);
     }
   };
 
@@ -116,6 +142,8 @@ export default function LoginPage() {
     setRemember(false);
     setError(null);
     setNotice(null);
+    setVerifyError(null);
+    setOtpStatus("idle");
     setCooldown(0);
     resetTurnstile();
   };
@@ -184,18 +212,15 @@ export default function LoginPage() {
           </p>
         </form>
       ) : (
-        <form onSubmit={handleVerify} className="space-y-5" noValidate>
+        <div className="space-y-5">
           {error ? <FormAlert>{error}</FormAlert> : null}
           {notice && !error ? <FormAlert tone="success">{notice}</FormAlert> : null}
 
           <OtpInput
             value={code}
-            onChange={(value) => {
-              setCode(value);
-              if (error) setError(null);
-            }}
-            disabled={loading}
-            invalid={Boolean(error)}
+            onChange={handleCodeChange}
+            onComplete={handleVerifyOtp}
+            status={otpStatus}
             autoFocus
           />
 
@@ -204,38 +229,42 @@ export default function LoginPage() {
               type="checkbox"
               checked={remember}
               onChange={(event) => setRemember(event.target.checked)}
-              disabled={loading}
-              className="size-4 rounded border-zinc-300 accent-zinc-900"
+              disabled={verifyBusy}
+              className="size-4 rounded border-zinc-300 accent-green-600 disabled:cursor-not-allowed"
             />
             Recordarme en este dispositivo
           </label>
 
-          <button
-            type="submit"
-            className={primaryButtonClass}
-            disabled={loading || code.length !== 6}
-          >
-            {loading ? (
-              <Loader2 className="size-4 animate-spin" />
-            ) : (
-              <ArrowRight className="size-4" />
-            )}
-            Verificar e iniciar sesión
-          </button>
-
-          <TurnstileWidget
-            action="login"
-            onVerify={setTurnstileToken}
-            onExpire={clearTurnstile}
-            onError={clearTurnstile}
-            resetKey={turnstileResetKey}
-          />
+          <div className="min-h-5 text-center text-sm" aria-live="polite">
+            {otpStatus === "verifying" ? (
+              <span className="inline-flex items-center gap-2 font-medium text-green-700">
+                <Loader2 className="size-4 animate-spin text-green-600" />
+                Verificando código...
+              </span>
+            ) : null}
+            {otpStatus === "success" ? (
+              <span className="font-medium text-green-700">Código verificado</span>
+            ) : null}
+            {otpStatus === "error" ? (
+              <span role="alert" className="font-medium text-red-600">
+                {verifyError ?? "Código incorrecto o expirado"}
+              </span>
+            ) : null}
+          </div>
 
           <div className="flex flex-col items-center gap-2 text-sm">
+            <TurnstileWidget
+              action="login"
+              appearance="interaction-only"
+              onVerify={setTurnstileToken}
+              onExpire={clearTurnstile}
+              onError={clearTurnstile}
+              resetKey={turnstileResetKey}
+            />
             <button
               type="button"
               onClick={handleResend}
-              disabled={loading || cooldown > 0 || !turnstileToken}
+              disabled={loading || cooldown > 0 || !turnstileToken || verifyBusy}
               className="font-medium text-zinc-900 hover:underline disabled:cursor-not-allowed disabled:text-zinc-400 disabled:no-underline"
             >
               {cooldown > 0 ? `Reenviar código en ${cooldown}s` : "Reenviar código"}
@@ -243,13 +272,13 @@ export default function LoginPage() {
             <button
               type="button"
               onClick={handleChangeEmail}
-              disabled={loading}
+              disabled={loading || verifyBusy}
               className="text-zinc-500 hover:text-zinc-900 hover:underline disabled:opacity-60"
             >
               Usar otro correo
             </button>
           </div>
-        </form>
+        </div>
       )}
     </AuthLayout>
   );

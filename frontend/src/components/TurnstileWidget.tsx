@@ -10,6 +10,7 @@ interface TurnstileRenderOptions {
   theme?: "light" | "dark" | "auto";
   language?: string;
   size?: "normal" | "compact" | "flexible";
+  appearance?: "always" | "interaction-only";
   callback?: (token: string) => void;
   "expired-callback"?: () => void;
   "timeout-callback"?: () => void;
@@ -89,6 +90,11 @@ export interface TurnstileWidgetProps {
   onError?: () => void;
   /** Al cambiar, reinicia el challenge (los tokens son de un solo uso). */
   resetKey?: number;
+  /**
+   * "always" muestra el widget con su marco; "interaction-only" no ocupa espacio
+   * visible y solo aparece si Cloudflare exige interacción (p. ej. para reenviar OTP).
+   */
+  appearance?: "always" | "interaction-only";
   className?: string;
 }
 
@@ -98,6 +104,7 @@ export function TurnstileWidget({
   onExpire,
   onError,
   resetKey = 0,
+  appearance = "always",
   className = "",
 }: TurnstileWidgetProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -125,6 +132,7 @@ export function TurnstileWidget({
           theme: "light",
           language: "es",
           size: "flexible",
+          appearance,
           callback: (token) => callbacksRef.current.onVerify(token),
           "expired-callback": () => callbacksRef.current.onExpire(),
           "timeout-callback": () => callbacksRef.current.onExpire(),
@@ -150,7 +158,7 @@ export function TurnstileWidget({
       }
       widgetIdRef.current = null;
     };
-  }, [action]);
+  }, [action, appearance]);
 
   useEffect(() => {
     if (previousResetKey.current === resetKey) return;
@@ -163,6 +171,21 @@ export function TurnstileWidget({
       }
     }
   }, [resetKey]);
+
+  if (appearance === "interaction-only") {
+    return (
+      <div className={className}>
+        <div className="flex justify-center">
+          <div ref={containerRef} className="w-full max-w-[320px]" />
+        </div>
+        {scriptError ? (
+          <p role="alert" className="mt-1 text-center text-xs text-red-600">
+            No se pudo cargar la verificación de seguridad. Revisa tu conexión e inténtalo de nuevo.
+          </p>
+        ) : null}
+      </div>
+    );
+  }
 
   return (
     <div className={className}>
