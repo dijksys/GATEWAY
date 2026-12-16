@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Loader2 } from "lucide-react";
 
 const SCRIPT_SRC = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-const SITE_KEY = import.meta.env.VITE_TURNSTILE_SITE_KEY || "1x00000000000000000000AA";
+const DEFAULT_SITE_KEY = "1x00000000000000000000AA";
+
+export type TurnstileAction = "login" | "register" | "login_verify" | "register_verify";
 
 interface TurnstileRenderOptions {
   sitekey: string;
@@ -10,10 +11,8 @@ interface TurnstileRenderOptions {
   theme?: "light" | "dark" | "auto";
   language?: string;
   size?: "normal" | "compact" | "flexible";
-  appearance?: "always" | "interaction-only";
   callback?: (token: string) => void;
   "expired-callback"?: () => void;
-  "timeout-callback"?: () => void;
   "error-callback"?: () => boolean | void;
 }
 
@@ -30,14 +29,15 @@ declare global {
   }
 }
 
-// Carga el script oficial una sola vez y reutiliza la misma promesa entre montajes.
-function loadTurnstile(): Promise<void> {
-  if (window.turnstile) return Promise.resolve();
+// Carga el script oficial una sola vez (idempotente entre navegaciones y montajes).
+function loadTurnstileScript(): Promise<void> {
+  if (typeof window === "undefined") return Promise.resolve();
+  if (window.turnstile?.render) return Promise.resolve();
   if (window.__turnstileLoader) return window.__turnstileLoader;
 
   window.__turnstileLoader = new Promise<void>((resolve, reject) => {
     const finish = () => {
-      if (window.turnstile) resolve();
+      if (window.turnstile?.render) resolve();
       else reject(new Error("Turnstile no está disponible"));
     };
 
@@ -48,11 +48,9 @@ function loadTurnstile(): Promise<void> {
         return;
       }
       existing.addEventListener("load", finish, { once: true });
-      existing.addEventListener(
-        "error",
-        () => reject(new Error("No se pudo cargar Turnstile")),
-        { once: true },
-      );
+      existing.addEventListener("error", () => reject(new Error("No se pudo cargar Turnstile")), {
+        once: true,
+      });
       return;
     }
 
@@ -83,20 +81,13 @@ function loadTurnstile(): Promise<void> {
   return window.__turnstileLoader;
 }
 
-export type TurnstileAction = "login" | "register" | "login_verify" | "register_verify";
-
 export interface TurnstileWidgetProps {
   action: TurnstileAction;
   onVerify: (token: string) => void;
   onExpire: () => void;
   onError?: () => void;
-  /** Al cambiar, reinicia el challenge (los tokens son de un solo uso). */
+  /** Al cambiar, desmonta el widget y renderiza uno nuevo (tokens de un solo uso). */
   resetKey?: number;
-  /**
-   * "always" muestra el widget con su marco; "interaction-only" no ocupa espacio
-   * visible y solo aparece si Cloudflare exige interacción (p. ej. para reenviar OTP).
-   */
-  appearance?: "always" | "interaction-only";
   className?: string;
 }
 
@@ -106,44 +97,59 @@ export function TurnstileWidget({
   onExpire,
   onError,
   resetKey = 0,
-  appearance = "always",
   className = "",
 }: TurnstileWidgetProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
+  const siteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY || DEFAULT_SITE_KEY;
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const widgetIdRef = useRef<string | null>(null);
-  const callbacksRef = useRef({ onVerify, onExpire, onError });
-  const previousResetKey = useRef(resetKey);
-  const [ready, setReady] = useState(false);
+  const onVerifyRef = useRef(onVerify);
+  const onExpireRef = useRef(onExpire);
+  const onErrorRef = useRef(onError);
   const [scriptError, setScriptError] = useState(false);
 
+  // Callbacks siempre frescos: el efecto de render no depende de ellos y el widget no se reinicia.
   useEffect(() => {
-    callbacksRef.current = { onVerify, onExpire, onError };
-  }, [onVerify, onExpire, onError]);
+    onVerifyRef.current = onVerify;
+    onExpireRef.current = onExpire;
+    onErrorRef.current = onError;
+  });
 
   useEffect(() => {
     let cancelled = false;
-    setReady(false);
-    setScriptError(false);
 
-    loadTurnstile()
+    loadTurnstileScript()
       .then(() => {
-        if (cancelled || widgetIdRef.current || !containerRef.current || !window.turnstile) return;
-        widgetIdRef.current = window.turnstile.render(containerRef.current, {
-          sitekey: SITE_KEY,
-          action,
-          theme: "light",
-          language: "es",
-          size: "flexible",
-          appearance,
-          callback: (token) => callbacksRef.current.onVerify(token),
-          "expired-callback": () => callbacksRef.current.onExpire(),
-          "timeout-callback": () => callbacksRef.current.onExpire(),
-          "error-callback": () => {
-            callbacksRef.current.onError?.();
-            return true;
-          },
-        });
-        setReady(true);
+        if (cancelled || !containerRef.current || !window.turnstile?.render) return;
+
+        // Idempotencia: si quedaba un widget vivo, se elimina antes de renderizar el nuevo.
+        if (widgetIdRef.current !== null) {
+          try {
+            window.turnstile.remove(widgetIdRef.current);
+          } catch {
+            // El widget ya no existía.
+          }
+          widgetIdRef.current = null;
+        }
+        containerRef.current.innerHTML = "";
+
+        try {
+          widgetIdRef.current = window.turnstile.render(containerRef.current, {
+            sitekey: siteKey,
+            action,
+            theme: "light",
+            language: "es",
+            size: "normal",
+            callback: (token) => onVerifyRef.current(token),
+            "expired-callback": () => onExpireRef.current(),
+            "error-callback": () => {
+              onErrorRef.current?.();
+              return true;
+            },
+          });
+          setScriptError(false);
+        } catch {
+          setScriptError(true);
+        }
       })
       .catch(() => {
         if (!cancelled) setScriptError(true);
@@ -151,56 +157,25 @@ export function TurnstileWidget({
 
     return () => {
       cancelled = true;
-      if (widgetIdRef.current && window.turnstile) {
+      if (widgetIdRef.current !== null && window.turnstile) {
         try {
           window.turnstile.remove(widgetIdRef.current);
         } catch {
-          // El widget ya no existe en el DOM.
+          // El widget ya no existía.
         }
+        widgetIdRef.current = null;
       }
-      widgetIdRef.current = null;
+      if (containerRef.current) containerRef.current.innerHTML = "";
     };
-  }, [action, appearance]);
-
-  useEffect(() => {
-    if (previousResetKey.current === resetKey) return;
-    previousResetKey.current = resetKey;
-    if (widgetIdRef.current && window.turnstile) {
-      try {
-        window.turnstile.reset(widgetIdRef.current);
-      } catch {
-        // El widget ya no existe en el DOM.
-      }
-    }
-  }, [resetKey]);
-
-  if (appearance === "interaction-only") {
-    return (
-      <div className={className} data-turnstile-appearance={appearance}>
-        <div className="flex justify-center">
-          <div ref={containerRef} className="w-full max-w-[320px]" />
-        </div>
-        {scriptError ? (
-          <p role="alert" className="mt-1 text-center text-xs text-red-600">
-            No se pudo cargar la verificación de seguridad. Revisa tu conexión e inténtalo de nuevo.
-          </p>
-        ) : null}
-      </div>
-    );
-  }
+  }, [siteKey, action, resetKey]);
 
   return (
-    <div className={className} data-turnstile-appearance={appearance}>
-      <div className="flex justify-center">
-        <div className="relative min-h-[65px] w-full max-w-[320px] overflow-hidden rounded-xl border border-zinc-200/80 bg-white">
-          {!ready && !scriptError ? (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 bg-white text-xs text-zinc-400">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Cargando verificación…
-            </div>
-          ) : null}
-          <div ref={containerRef} className="flex min-h-[65px] w-full items-center justify-center" />
-        </div>
+    <div className={className} data-turnstile-action={action}>
+      <div className="flex w-full justify-center overflow-hidden">
+        <div
+          ref={containerRef}
+          className="min-h-[65px] w-[300px] max-w-full flex items-center justify-center"
+        />
       </div>
       {scriptError ? (
         <p role="alert" className="mt-2 text-center text-xs text-red-600">

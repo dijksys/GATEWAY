@@ -41,10 +41,10 @@ export default function LoginPage() {
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [pendingCode, setPendingCode] = useState<string | null>(null);
   const [cooldown, setCooldown] = useState(0);
-  // Paso 1 (y reenvio invisible): accion "login".
-  const [turnstileToken, setTurnstileToken] = useState("");
-  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
-  // Paso 2 (verificacion del OTP): accion "login_verify", estado y resetKey independientes.
+  // Paso 1 (solicitar OTP): accion "login", token y resetKey propios.
+  const [requestToken, setRequestToken] = useState("");
+  const [requestResetKey, setRequestResetKey] = useState(0);
+  // Paso 2 (verificar OTP): accion "login_verify", token y resetKey propios.
   const [verifyTurnstileToken, setVerifyTurnstileToken] = useState("");
   const [verifyResetKey, setVerifyResetKey] = useState(0);
 
@@ -54,12 +54,12 @@ export default function LoginPage() {
     return () => window.clearTimeout(timer);
   }, [cooldown]);
 
-  const clearTurnstile = useCallback(() => setTurnstileToken(""), []);
+  const clearRequestToken = useCallback(() => setRequestToken(""), []);
   const clearVerifyTurnstile = useCallback(() => setVerifyTurnstileToken(""), []);
 
-  const resetTurnstile = () => {
-    setTurnstileToken("");
-    setTurnstileResetKey((key) => key + 1);
+  const resetRequestTurnstile = () => {
+    setRequestToken("");
+    setRequestResetKey((key) => key + 1);
   };
 
   const resetVerifyTurnstile = () => {
@@ -79,18 +79,17 @@ export default function LoginPage() {
       return true;
     } catch (err) {
       setError(errorMessage(err));
+      // Token de un solo uso: si la petición falla se regenera el challenge del Paso 1.
+      resetRequestTurnstile();
       return false;
-    } finally {
-      // Los tokens de Turnstile son de un solo uso: se descartan y se regenera el challenge.
-      resetTurnstile();
     }
   };
 
   const handleRequestCode = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!turnstileToken) return;
+    if (!requestToken) return;
     setLoading(true);
-    const ok = await requestCode(turnstileToken);
+    const ok = await requestCode(requestToken);
     setLoading(false);
     if (ok) {
       setStep("otp");
@@ -98,8 +97,7 @@ export default function LoginPage() {
       setPendingCode(null);
       setOtpStatus("idle");
       setVerifyError(null);
-      // El widget del Paso 2 arranca con un resetKey propio y un token fresco.
-      resetVerifyTurnstile();
+      setVerifyTurnstileToken("");
       setNotice("Te enviamos un código de 6 dígitos a tu correo.");
     }
   };
@@ -109,18 +107,28 @@ export default function LoginPage() {
   const hasStatus = otpStatus !== "idle" || awaitingTurnstile;
 
   const handleResend = async () => {
-    if (cooldown > 0 || loading || !turnstileToken || verifyBusy) return;
+    if (cooldown > 0 || loading || !verifyTurnstileToken || verifyBusy) return;
     setLoading(true);
-    const ok = await requestCode(turnstileToken);
-    setLoading(false);
-    // El token de verificacion tambien se renueva tras reenviar (evita reutilizar consumidos).
-    resetVerifyTurnstile();
-    if (ok) {
+    setError(null);
+    setNotice(null);
+    try {
+      // El backend acepta la acción "login_verify" del Paso 2 también para reenviar el OTP.
+      const response = await api.requestLoginOtp({
+        email: email.trim(),
+        turnstile_token: verifyTurnstileToken,
+      });
+      setCooldown(response.resend_after);
       setCode("");
       setPendingCode(null);
       setOtpStatus("idle");
       setVerifyError(null);
       setNotice("Te enviamos un nuevo código.");
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setLoading(false);
+      // El token del Paso 2 se consumió (o la petición falló): se regenera el challenge.
+      resetVerifyTurnstile();
     }
   };
 
@@ -157,7 +165,6 @@ export default function LoginPage() {
       setVerifyError(errorMessage(err));
       setOtpStatus("error");
       resetVerifyTurnstile();
-      resetTurnstile();
     }
   };
 
@@ -166,12 +173,12 @@ export default function LoginPage() {
     if (verifyTurnstileToken) {
       void handleVerifyOtp(completedCode, verifyTurnstileToken);
     } else {
-      // El codigo ya esta completo; se validara solo cuando Turnstile entregue el token.
+      // El código ya está completo; se validará solo cuando Turnstile entregue el token.
       setPendingCode(completedCode);
     }
   };
 
-  // Si los 6 digitos se completaron antes que el token de Turnstile, valida en cuanto llega.
+  // Si los 6 dígitos se completaron antes que el token de Turnstile, valida en cuanto llega.
   useEffect(() => {
     if (!pendingCode || !verifyTurnstileToken || otpStatus !== "idle") return;
     const codeToVerify = pendingCode;
@@ -190,8 +197,8 @@ export default function LoginPage() {
     setVerifyError(null);
     setOtpStatus("idle");
     setCooldown(0);
-    resetTurnstile();
-    resetVerifyTurnstile();
+    setRequestToken("");
+    setVerifyTurnstileToken("");
   };
 
   return (
@@ -235,16 +242,16 @@ export default function LoginPage() {
           <div>
             <TurnstileWidget
               action="login"
-              onVerify={setTurnstileToken}
-              onExpire={clearTurnstile}
-              onError={clearTurnstile}
-              resetKey={turnstileResetKey}
+              onVerify={setRequestToken}
+              onExpire={clearRequestToken}
+              onError={clearRequestToken}
+              resetKey={requestResetKey}
             />
 
             <button
               type="submit"
               className={`${primaryButtonClass} mt-3`}
-              disabled={loading || email.trim() === "" || !turnstileToken}
+              disabled={loading || email.trim() === "" || !requestToken}
             >
               {loading ? <Loader2 className="size-4 animate-spin" /> : <Mail className="size-4" />}
               Enviar código
@@ -332,7 +339,7 @@ export default function LoginPage() {
             <button
               type="button"
               onClick={handleResend}
-              disabled={loading || cooldown > 0 || !turnstileToken || verifyBusy}
+              disabled={loading || cooldown > 0 || !verifyTurnstileToken || verifyBusy}
               className="font-medium text-zinc-900 hover:underline disabled:cursor-not-allowed disabled:text-zinc-400 disabled:no-underline"
             >
               {cooldown > 0 ? `Reenviar código en ${cooldown}s` : "Reenviar código"}
@@ -346,16 +353,6 @@ export default function LoginPage() {
               Usar otro correo
             </button>
           </div>
-
-          {/* Widget invisible para el reenvio: request-otp exige un token con accion "login". */}
-          <TurnstileWidget
-            action="login"
-            appearance="interaction-only"
-            onVerify={setTurnstileToken}
-            onExpire={clearTurnstile}
-            onError={clearTurnstile}
-            resetKey={turnstileResetKey}
-          />
         </div>
       )}
     </AuthLayout>

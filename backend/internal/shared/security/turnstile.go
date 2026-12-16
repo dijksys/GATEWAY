@@ -24,6 +24,8 @@ var (
 // TurnstileVerifier valida un token de Cloudflare Turnstile contra siteverify.
 type TurnstileVerifier interface {
 	Verify(ctx context.Context, token, expectedAction, remoteIP string) error
+	// VerifyAny acepta el token si su action coincide con cualquiera de las permitidas.
+	VerifyAny(ctx context.Context, token string, expectedActions []string, remoteIP string) error
 }
 
 type TurnstileResponse struct {
@@ -60,7 +62,19 @@ func (BypassTurnstileVerifier) Verify(context.Context, string, string, string) e
 	return nil
 }
 
+func (BypassTurnstileVerifier) VerifyAny(context.Context, string, []string, string) error {
+	return nil
+}
+
 func (c *turnstileClient) Verify(ctx context.Context, token, expectedAction, remoteIP string) error {
+	var actions []string
+	if expectedAction != "" {
+		actions = []string{expectedAction}
+	}
+	return c.VerifyAny(ctx, token, actions, remoteIP)
+}
+
+func (c *turnstileClient) VerifyAny(ctx context.Context, token string, expectedActions []string, remoteIP string) error {
 	token = strings.TrimSpace(token)
 	if token == "" {
 		return ErrTurnstileMissingToken
@@ -105,8 +119,17 @@ func (c *turnstileClient) Verify(ctx context.Context, token, expectedAction, rem
 		return fmt.Errorf("%w: %s", ErrTurnstileInvalid, strings.Join(result.ErrorCodes, ","))
 	}
 	// El action lo fija el widget y lo firma Cloudflare: impide reutilizar un token de login en registro.
-	if expectedAction != "" && result.Action != expectedAction {
-		return fmt.Errorf("%w: got %q, want %q", ErrTurnstileActionMismatch, result.Action, expectedAction)
+	if len(expectedActions) > 0 {
+		allowed := false
+		for _, action := range expectedActions {
+			if result.Action == action {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return fmt.Errorf("%w: got %q, want one of %q", ErrTurnstileActionMismatch, result.Action, expectedActions)
+		}
 	}
 
 	return nil

@@ -139,8 +139,42 @@ func TestTurnstileVerifyUnavailable(t *testing.T) {
 	})
 }
 
+func TestTurnstileVerifyAny(t *testing.T) {
+	tests := []struct {
+		name    string
+		action  string
+		allowed []string
+		wantErr error
+	}{
+		{"acepta accion del Paso 1 en request-otp", "login", []string{"login", "login_verify"}, nil},
+		{"acepta accion del Paso 2 para reenviar", "login_verify", []string{"login", "login_verify"}, nil},
+		{"rechaza accion de otro flujo", "register", []string{"login", "login_verify"}, ErrTurnstileActionMismatch},
+		{"rechaza accion de request en verify-otp", "login", []string{"login_verify"}, ErrTurnstileActionMismatch},
+		{"rechaza action vacia", "", []string{"login_verify"}, ErrTurnstileActionMismatch},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			verifier := newTestVerifier(t, func(w http.ResponseWriter, _ *http.Request) {
+				writeTurnstileResponse(t, w, TurnstileResponse{Success: true, Action: tc.action})
+			})
+
+			err := verifier.VerifyAny(context.Background(), "tok", tc.allowed, "127.0.0.1")
+			if tc.wantErr == nil && err != nil {
+				t.Fatalf("VerifyAny() error = %v, want nil", err)
+			}
+			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
+				t.Fatalf("VerifyAny() error = %v, want %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestBypassTurnstileVerifier(t *testing.T) {
 	if err := (BypassTurnstileVerifier{}).Verify(context.Background(), "", "login", ""); err != nil {
 		t.Fatalf("Verify() error = %v, want nil", err)
+	}
+	if err := (BypassTurnstileVerifier{}).VerifyAny(context.Background(), "", []string{"login"}, ""); err != nil {
+		t.Fatalf("VerifyAny() error = %v, want nil", err)
 	}
 }

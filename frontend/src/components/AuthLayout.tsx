@@ -17,7 +17,7 @@ export function AuthLayout({ icon, title, subtitle, tone = "dark", children }: A
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-zinc-50 px-4 py-12">
-      <main className="w-full max-w-md rounded-3xl border border-zinc-200/80 bg-white p-8 shadow-sm sm:p-10">
+      <main className="w-full max-w-md rounded-3xl border border-zinc-200/80 bg-white px-6 py-8 shadow-sm sm:px-8 sm:py-10">
         <header className="text-center">
           <div
             className={`mx-auto mb-5 flex h-12 w-12 items-center justify-center rounded-2xl ${iconTone}`}
