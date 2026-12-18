@@ -27,11 +27,10 @@ type Config struct {
 	GoogleClientSecret string
 	GoogleRedirectURL  string
 
-	OTPExpiry          time.Duration
-	OTPCooldown        time.Duration
-	OTPMaxAttempts     int
-	SessionTTL         time.Duration
-	RememberSessionTTL time.Duration
+	OTPExpiry            time.Duration
+	OTPCooldown          time.Duration
+	OTPMaxAttempts       int
+	PersistentSessionTTL time.Duration
 }
 
 func Load() Config {
@@ -53,10 +52,8 @@ func Load() Config {
 		OTPExpiry:          10 * time.Minute,
 		OTPCooldown:        60 * time.Second,
 		OTPMaxAttempts:     5,
-		// Sesion de navegador (remember_me=false): respaldo corto en servidor.
-		SessionTTL: 12 * time.Hour,
-		// Sesion recordada (remember_me=true): 30 dias.
-		RememberSessionTTL: 30 * 24 * time.Hour,
+		// Todas las sesiones autenticadas (OTP y Google) duran 30 días absolutos.
+		PersistentSessionTTL: 30 * 24 * time.Hour,
 	}
 }
 
@@ -151,11 +148,9 @@ func (c *Config) Validate() error {
 	return nil
 }
 
-func (c Config) SessionDuration(remember bool) time.Duration {
-	if remember {
-		return c.RememberSessionTTL
-	}
-	return c.SessionTTL
+// SessionDuration devuelve la duración absoluta de toda sesión autenticada.
+func (c Config) SessionDuration() time.Duration {
+	return c.PersistentSessionTTL
 }
 
 func getenv(key, fallback string) string {

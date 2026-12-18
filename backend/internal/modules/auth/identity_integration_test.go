@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -306,6 +307,41 @@ func sessionIDFromToken(t *testing.T, svc *Service, token string) string {
 	return p.SessionID
 }
 
+func assertPersistentSessionCookie(t *testing.T, cookie *http.Cookie) {
+	t.Helper()
+	if cookie == nil || cookie.Value == "" {
+		t.Fatalf("no se emitió auth_session")
+	}
+	if cookie.MaxAge != 2592000 {
+		t.Errorf("MaxAge de auth_session = %d, want 2592000", cookie.MaxAge)
+	}
+	wantExpires := time.Now().UTC().Add(persistentSessionTTL)
+	if cookie.Expires.Before(wantExpires.Add(-10*time.Second)) || cookie.Expires.After(wantExpires.Add(10*time.Second)) {
+		t.Errorf("Expires de auth_session = %v, want ~%v", cookie.Expires, wantExpires)
+	}
+	if !cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode || cookie.Path != "/" || cookie.Domain != "" {
+		t.Errorf("atributos de auth_session incorrectos: %+v", cookie)
+	}
+}
+
+func assertPersistentSessionRow(t *testing.T, pool *pgxpool.Pool, rawToken string) {
+	t.Helper()
+	var rememberMe bool
+	var ttl time.Duration
+	if err := pool.QueryRow(context.Background(),
+		`SELECT remember_me, expires_at - created_at FROM sessions WHERE token_hash = $1`,
+		security.HashToken(rawToken),
+	).Scan(&rememberMe, &ttl); err != nil {
+		t.Fatalf("leer sesión persistente: %v", err)
+	}
+	if !rememberMe {
+		t.Error("sessions.remember_me debe ser true")
+	}
+	if ttl < persistentSessionTTL-5*time.Minute || ttl > persistentSessionTTL+5*time.Minute {
+		t.Errorf("TTL de sesión = %v, want ~%v", ttl, persistentSessionTTL)
+	}
+}
+
 func postJSON(t *testing.T, handler http.HandlerFunc, path string, body any) *httptest.ResponseRecorder {
 	t.Helper()
 	raw, err := json.Marshal(body)
@@ -387,9 +423,8 @@ func TestOTPHandlerFlowAndDuplicateConflict(t *testing.T) {
 		t.Errorf("usuario OTP del handler inesperado: %+v", otpUser)
 	}
 	sessionCookie := findCookie(rec.Result().Cookies(), "auth_session")
-	if sessionCookie == nil || sessionCookie.Value == "" {
-		t.Fatalf("VerifyRegisterOTP no emitió auth_session")
-	}
+	assertPersistentSessionCookie(t, sessionCookie)
+	assertPersistentSessionRow(t, pool, sessionCookie.Value)
 	if p, err := svc.ResolveSession(ctx, sessionCookie.Value); err != nil || p.UserID != otpUser.ID {
 		t.Errorf("sesión de registro no apunta al usuario OTP: principal=%+v err=%v", p, err)
 	}
@@ -445,6 +480,29 @@ func TestOTPHandlerFlowAndDuplicateConflict(t *testing.T) {
 	}
 	if okBody.Data.User.ID != otpUser.ID {
 		t.Errorf("login OTP devolvió usuario %s, want %s", okBody.Data.User.ID, otpUser.ID)
+	}
+	loginCookie := findCookie(rec.Result().Cookies(), "auth_session")
+	assertPersistentSessionCookie(t, loginCookie)
+	assertPersistentSessionRow(t, pool, loginCookie.Value)
+}
+
+func TestExpiredSessionRejected(t *testing.T) {
+	pool := testDB(t)
+	ctx := context.Background()
+	sender := &capturedEmailSender{}
+	repo, svc, _ := newIdentityTestService(t, pool, sender)
+	email := uniqueGoogleEmail("session-expired")
+	cleanupUserByEmail(t, pool, email)
+	user, err := repo.CreateOTPUser(ctx, email, "Sesión Expirada")
+	if err != nil {
+		t.Fatalf("CreateOTPUser() error = %v", err)
+	}
+	rawToken := "token-expirado-" + email
+	if _, err := repo.CreateSession(ctx, user.ID, security.HashToken(rawToken), "agent", time.Now().UTC().Add(-time.Minute)); err != nil {
+		t.Fatalf("CreateSession() expirada error = %v", err)
+	}
+	if _, err := svc.ResolveSession(ctx, rawToken); !errors.Is(err, ErrInvalidSession) {
+		t.Errorf("ResolveSession() con expires_at vencido error = %v, want ErrInvalidSession", err)
 	}
 }
 

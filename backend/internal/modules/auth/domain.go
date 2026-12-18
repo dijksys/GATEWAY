@@ -110,9 +110,10 @@ func (in RegisterRequestOTPInput) Validate() error {
 }
 
 type RegisterVerifyInput struct {
-	FullName       string `json:"full_name"`
-	Email          string `json:"email"`
-	Code           string `json:"code"`
+	FullName string `json:"full_name"`
+	Email    string `json:"email"`
+	Code     string `json:"code"`
+	// Deprecated: campo legado aceptado por compatibilidad; se ignora porque toda sesión es persistente.
 	RememberMe     bool   `json:"remember_me"`
 	TurnstileToken string `json:"turnstile_token"`
 }
@@ -155,8 +156,9 @@ func (in LoginRequestOTPInput) Validate() error {
 }
 
 type LoginVerifyInput struct {
-	Email          string `json:"email"`
-	Code           string `json:"code"`
+	Email string `json:"email"`
+	Code  string `json:"code"`
+	// Deprecated: campo legado aceptado por compatibilidad; se ignora porque toda sesión es persistente.
 	RememberMe     bool   `json:"remember_me"`
 	TurnstileToken string `json:"turnstile_token"`
 }

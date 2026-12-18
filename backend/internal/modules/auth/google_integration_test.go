@@ -61,19 +61,18 @@ func cleanupUserByEmail(t *testing.T, pool *pgxpool.Pool, email string) {
 
 func integrationConfig() config.Config {
 	return config.Config{
-		AppEnv:             "development",
-		FrontendOrigin:     "http://localhost:3000",
-		CookieSecure:       false,
-		GoogleOAuthEnabled: true,
-		GoogleClientID:     "client-id.apps.googleusercontent.com",
-		GoogleClientSecret: "super-secret-value",
-		GoogleRedirectURL:  "http://localhost:3000/api/v1/auth/google/callback",
-		OTPSecret:          "test-otp-secret",
-		OTPExpiry:          10 * time.Minute,
-		OTPCooldown:        time.Minute,
-		OTPMaxAttempts:     5,
-		SessionTTL:         12 * time.Hour,
-		RememberSessionTTL: 30 * 24 * time.Hour,
+		AppEnv:               "development",
+		FrontendOrigin:       "http://localhost:3000",
+		CookieSecure:         false,
+		GoogleOAuthEnabled:   true,
+		GoogleClientID:       "client-id.apps.googleusercontent.com",
+		GoogleClientSecret:   "super-secret-value",
+		GoogleRedirectURL:    "http://localhost:3000/api/v1/auth/google/callback",
+		OTPSecret:            "test-otp-secret",
+		OTPExpiry:            10 * time.Minute,
+		OTPCooldown:          time.Minute,
+		OTPMaxAttempts:       5,
+		PersistentSessionTTL: 30 * 24 * time.Hour,
 	}
 }
 
@@ -351,6 +350,7 @@ func TestOTPFlowsStillWork(t *testing.T) {
 	if user.Email != email || !user.EmailVerified || token == "" {
 		t.Fatalf("registro OTP inesperado: user=%+v tokenVacío=%v", user, token == "")
 	}
+	assertPersistentSessionRow(t, pool, token)
 	var provider, subject, origin string
 	if err := pool.QueryRow(ctx,
 		`SELECT provider, provider_subject, link_origin FROM user_identities WHERE user_id = $1::uuid`, user.ID,
@@ -367,6 +367,9 @@ func TestOTPFlowsStillWork(t *testing.T) {
 	if err := svc.RevokeSession(ctx, principal.SessionID); err != nil {
 		t.Fatalf("RevokeSession() error = %v", err)
 	}
+	if _, err := svc.ResolveSession(ctx, token); !errors.Is(err, ErrInvalidSession) {
+		t.Errorf("ResolveSession() tras logout error = %v, want ErrInvalidSession", err)
+	}
 
 	if _, err := repo.CreateOTP(ctx, email, security.HashOTP(cfg.OTPSecret, "654321"), PurposeLogin, time.Now().Add(cfg.OTPExpiry)); err != nil {
 		t.Fatalf("crear OTP de login: %v", err)
@@ -382,6 +385,7 @@ func TestOTPFlowsStillWork(t *testing.T) {
 	if loginUser.ID != user.ID || loginToken == "" {
 		t.Fatalf("login OTP inesperado: user=%+v tokenVacío=%v", loginUser, loginToken == "")
 	}
+	assertPersistentSessionRow(t, pool, loginToken)
 }
 
 func TestGoogleCallbackIntegrationCreatesLocalSession(t *testing.T) {
@@ -393,7 +397,7 @@ func TestGoogleCallbackIntegrationCreatesLocalSession(t *testing.T) {
 	authRepo := NewRepository(pool)
 	svc := NewService(authRepo, usersSvc, nil, nil, cfg, logger)
 
-	t.Run("callback exitoso crea usuario, sesion local y cookie volatil", func(t *testing.T) {
+	t.Run("callback exitoso crea usuario, sesion local y cookie persistente", func(t *testing.T) {
 		email := uniqueGoogleEmail("callback")
 		cleanupUserByEmail(t, pool, email)
 		subject := "sub-callback-" + email
@@ -408,6 +412,7 @@ func TestGoogleCallbackIntegrationCreatesLocalSession(t *testing.T) {
 		req := validGoogleCallbackRequest("state-int", "nonce-int", "verifier-int")
 		req.URL.RawQuery += "&redirect=" + "https://evil.example"
 		rec := httptest.NewRecorder()
+		before := time.Now().UTC()
 		handler.GoogleCallback(rec, req)
 
 		if rec.Code != http.StatusSeeOther {
@@ -421,11 +426,15 @@ func TestGoogleCallbackIntegrationCreatesLocalSession(t *testing.T) {
 		if sessionCookie == nil || sessionCookie.Value == "" {
 			t.Fatalf("no se emitió auth_session: %v", cookies)
 		}
-		if !sessionCookie.HttpOnly || sessionCookie.Secure || sessionCookie.SameSite != http.SameSiteLaxMode || sessionCookie.Path != "/" {
+		if !sessionCookie.HttpOnly || sessionCookie.Secure || sessionCookie.SameSite != http.SameSiteLaxMode || sessionCookie.Path != "/" || sessionCookie.Domain != "" {
 			t.Errorf("atributos de auth_session incorrectos: %+v", sessionCookie)
 		}
-		if sessionCookie.MaxAge != 0 || !sessionCookie.Expires.IsZero() {
-			t.Errorf("la sesión de Google debe ser cookie volátil sin Max-Age/Expires: %+v", sessionCookie)
+		if sessionCookie.MaxAge != 2592000 {
+			t.Errorf("MaxAge de auth_session = %d, want 2592000", sessionCookie.MaxAge)
+		}
+		wantExpires := before.Add(persistentSessionTTL)
+		if sessionCookie.Expires.Before(wantExpires.Add(-5*time.Second)) || sessionCookie.Expires.After(wantExpires.Add(5*time.Second)) {
+			t.Errorf("Expires de auth_session = %v, want ~%v", sessionCookie.Expires, wantExpires)
 		}
 		assertTempCookiesCleared(t, rec)
 		if provider.lastCode != "auth-code" || provider.lastVerifier != "verifier-int" || provider.lastNonce != "nonce-int" {
@@ -464,11 +473,11 @@ func TestGoogleCallbackIntegrationCreatesLocalSession(t *testing.T) {
 		).Scan(&sessionUserID, &rememberMe, &ttl); err != nil {
 			t.Fatalf("sesión no creada con hash del token: %v", err)
 		}
-		if sessionUserID != userID || rememberMe {
+		if sessionUserID != userID || !rememberMe {
 			t.Errorf("sesión inesperada: user=%s remember=%v", sessionUserID, rememberMe)
 		}
-		if ttl < 11*time.Hour+55*time.Minute || ttl > 12*time.Hour+5*time.Minute {
-			t.Errorf("TTL de sesión = %v, want ~12h", ttl)
+		if ttl < persistentSessionTTL-5*time.Minute || ttl > persistentSessionTTL+5*time.Minute {
+			t.Errorf("TTL de sesión = %v, want ~%v", ttl, persistentSessionTTL)
 		}
 
 		principal, err := svc.ResolveSession(ctx, sessionCookie.Value)

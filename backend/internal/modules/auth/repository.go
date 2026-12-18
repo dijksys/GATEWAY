@@ -83,8 +83,8 @@ func (r *Repository) ConsumeOTP(ctx context.Context, id string) (bool, error) {
 	return tag.RowsAffected() > 0, nil
 }
 
-func (r *Repository) CreateSession(ctx context.Context, userID, tokenHash string, rememberMe bool, userAgent string, expiresAt time.Time) (Session, error) {
-	s := Session{UserID: userID, TokenHash: tokenHash, RememberMe: rememberMe, ExpiresAt: expiresAt}
+func (r *Repository) CreateSession(ctx context.Context, userID, tokenHash, userAgent string, expiresAt time.Time) (Session, error) {
+	s := Session{UserID: userID, TokenHash: tokenHash, RememberMe: true, ExpiresAt: expiresAt}
 	var ua *string
 	if userAgent != "" {
 		ua = &userAgent
@@ -92,9 +92,9 @@ func (r *Repository) CreateSession(ctx context.Context, userID, tokenHash string
 	}
 	err := r.db.QueryRow(ctx,
 		`INSERT INTO sessions (user_id, token_hash, remember_me, user_agent, expires_at)
-		 VALUES ($1::uuid, $2, $3, $4, $5)
+		 VALUES ($1::uuid, $2, TRUE, $3, $4)
 		 RETURNING id::text, created_at`,
-		userID, tokenHash, rememberMe, ua, expiresAt,
+		userID, tokenHash, ua, expiresAt,
 	).Scan(&s.ID, &s.CreatedAt)
 	return s, err
 }

@@ -4,7 +4,7 @@
 
 # GATEWAY
 
-GATEWAY es una plantilla base de autenticación **passwordless** con dos métodos: códigos OTP de seis dígitos enviados por correo electrónico y autenticación con **Google mediante OpenID Connect (OAuth 2.0 Authorization Code + PKCE)**. No se almacenan contraseñas: en ambos casos GATEWAY emite su propia sesión local con cookie `HttpOnly` (`auth_session`). Incluye registro y login, opción «Recordarme en este dispositivo», protección con Cloudflare Turnstile, envío de correo con Resend y una pantalla protegida `/continue`. El frontend es una SPA en React y el backend es una API REST en Go; ambos se ejecutan con PostgreSQL dentro de Docker Compose.
+GATEWAY es una plantilla base de autenticación **passwordless** con dos métodos: códigos OTP de seis dígitos enviados por correo electrónico y autenticación con **Google mediante OpenID Connect (OAuth 2.0 Authorization Code + PKCE)**. No se almacenan contraseñas: en ambos casos GATEWAY emite su propia sesión local persistente de 30 días con cookie `HttpOnly` (`auth_session`). Incluye registro y login, protección con Cloudflare Turnstile, envío de correo con Resend y una pantalla protegida `/continue`. El frontend es una SPA en React y el backend es una API REST en Go; ambos se ejecutan con PostgreSQL dentro de Docker Compose.
 
 > **Uso de marca y recursos gráficos:** los logotipos, ilustraciones y demás recursos gráficos originales de GATEWAY están reservados y no están cubiertos por la licencia del código fuente. Consulta [ASSETS-LICENSE.md](ASSETS-LICENSE.md). Su reutilización requiere autorización expresa de su titular.
 
@@ -324,7 +324,7 @@ GATEWAY ofrece dos métodos que conviven y comparten la misma sesión local (`au
    - **Email OTP** resuelve exclusivamente por `(provider='email_otp', provider_subject=correo_normalizado)`. El registro crea usuario e identidad `otp_signup` de forma atómica; el login y la solicitud de código buscan solo esa identidad y nunca usan `users.email` para elegir cuenta.
    - La coincidencia de correo entre proveedores no fusiona ni comparte cuentas, nombres, sesiones ni datos: cada método tiene su propio `users.id`.
    - Restricciones `UNIQUE(provider, provider_subject)` y `UNIQUE(user_id)` garantizan una identidad por cuenta; los reintentos ante conflictos concurrentes del mismo `sub` devuelven siempre el mismo `users.id` y nunca convierten un conflicto en autenticación de otra cuenta.
-6. Se crea una sesión propia de GATEWAY con el mismo mecanismo que OTP (`sessions` guarda solo el hash del token) y se emite la cookie `auth_session` `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` según configuración, como cookie de sesión volátil (sin `Max-Age`/`Expires`, equivalente a `remember_me=false`, porque el botón de Google está antes del checkbox «Recordarme»).
+6. Se crea una sesión propia persistente de GATEWAY con el mismo mecanismo que OTP (`sessions` guarda solo el hash del token, `remember_me=true` y expiración absoluta a 30 días) y se emite la cookie `auth_session` persistente (`Max-Age=2592000`, `Expires` a 30 días, `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` según configuración).
 7. El backend responde con `303 See Other` a `FRONTEND_ORIGIN/continue`. El frontend recarga, `AuthContext` consulta `GET /api/v1/auth/me` y `ContinuePage` muestra el nombre y correo del usuario local. «Cerrar sesión» llama a `/api/v1/auth/logout` y revoca la sesión local.
 8. Errores: el backend redirige a `FRONTEND_ORIGIN/login?error=<código>` con códigos estables (`google_oauth_cancelled`, `google_oauth_failed`, `google_oauth_not_configured`). El frontend solo traduce códigos de una lista blanca a mensajes en español, limpia el parámetro `error` de la URL y nunca muestra `error_description` ni detalles internos. No se acepta `return_to` ni ninguna URL de retorno arbitraria.
 
@@ -370,6 +370,19 @@ docker compose up -d --build
 ```
 
 No uses `docker compose down -v` en producción ni en una base que no sea local y desechable.
+
+### Sesiones persistentes de 30 días
+
+Todas las autenticaciones exitosas —registro Passwordless/Email OTP, login Passwordless/Email OTP y registro/inicio con Google OAuth— aplican exactamente la misma política de sesión local:
+
+- Duración **absoluta de 30 días** (`2592000` segundos) desde el momento de la autenticación. No es una sesión indefinida ni renovable de forma deslizante en cada petición.
+- En PostgreSQL, cada fila nueva de `sessions` guarda `remember_me=true`, el hash del token (nunca el token en claro) y `expires_at` a 30 días.
+- En el navegador, la cookie `auth_session` se emite con `Max-Age=2592000` y `Expires` a 30 días, además de `HttpOnly`, `SameSite=Lax`, `Path=/` y `Secure` según `COOKIE_SECURE`. Es host-only (sin `Domain`).
+- No existe casilla «Recordarme en este dispositivo» en el login ni en el registro: la persistencia es la política predeterminada del backend y no es seleccionable. El campo legado `remember_me` de las peticiones OTP se acepta por compatibilidad, pero se ignora; un cliente antiguo que envíe `remember_me: false` también recibe una sesión persistente de 30 días.
+- La cookie permanece al cerrar y volver a abrir el navegador en el mismo perfil hasta que expira o se cierra sesión. En dispositivos compartidos o públicos el usuario debe cerrar sesión manualmente.
+- Cerrar sesión (`/api/v1/auth/logout`) revoca la fila correspondiente en `sessions` y borra la cookie (`Max-Age=-1`, `Expires` en el pasado).
+- Una sesión con `expires_at` vencido se rechaza aunque el navegador siga enviando la cookie. Las sesiones emitidas antes de este cambio no se extienden retroactivamente.
+- En producción debe mantenerse HTTPS con `COOKIE_SECURE=true`; el token nunca se guarda en `localStorage`, `sessionStorage` ni JavaScript accesible, y la base de datos solo conserva su hash.
 
 ### Prueba local de Google OAuth (sin dominio público)
 

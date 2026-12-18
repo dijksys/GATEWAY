@@ -92,7 +92,7 @@ func (s *Service) VerifyRegister(ctx context.Context, in RegisterVerifyInput, us
 		return users.User{}, "", err
 	}
 
-	token, err := s.createSession(ctx, user.ID, in.RememberMe, userAgent)
+	token, err := s.createSession(ctx, user.ID, userAgent)
 	if err != nil {
 		return users.User{}, "", err
 	}
@@ -118,7 +118,7 @@ func (s *Service) VerifyLogin(ctx context.Context, in LoginVerifyInput, userAgen
 		return users.User{}, "", err
 	}
 
-	token, err := s.createSession(ctx, user.ID, in.RememberMe, userAgent)
+	token, err := s.createSession(ctx, user.ID, userAgent)
 	if err != nil {
 		return users.User{}, "", err
 	}
@@ -128,7 +128,7 @@ func (s *Service) VerifyLogin(ctx context.Context, in LoginVerifyInput, userAgen
 }
 
 // LoginWithGoogle resuelve o crea el usuario local a partir de una identidad de Google
-// ya verificada y emite una sesión propia de GATEWAY con cookie de sesión (remember_me=false).
+// ya verificada y emite una sesión persistente propia de GATEWAY de 30 días.
 func (s *Service) LoginWithGoogle(ctx context.Context, identity GoogleIdentity, userAgent string) (users.User, string, error) {
 	if strings.TrimSpace(identity.Subject) == "" || !identity.EmailVerified {
 		return users.User{}, "", ErrGoogleInvalidIdentity
@@ -143,7 +143,7 @@ func (s *Service) LoginWithGoogle(ctx context.Context, identity GoogleIdentity, 
 		return users.User{}, "", err
 	}
 
-	token, err := s.createSession(ctx, user.ID, false, userAgent)
+	token, err := s.createSession(ctx, user.ID, userAgent)
 	if err != nil {
 		return users.User{}, "", err
 	}
@@ -280,14 +280,14 @@ func (s *Service) verifyOTP(ctx context.Context, email, purpose, code string) er
 	return nil
 }
 
-func (s *Service) createSession(ctx context.Context, userID string, rememberMe bool, userAgent string) (string, error) {
+func (s *Service) createSession(ctx context.Context, userID, userAgent string) (string, error) {
 	rawToken, tokenHash, err := security.GenerateToken()
 	if err != nil {
 		return "", err
 	}
 
-	expiresAt := time.Now().UTC().Add(s.cfg.SessionDuration(rememberMe))
-	if _, err := s.repo.CreateSession(ctx, userID, tokenHash, rememberMe, userAgent, expiresAt); err != nil {
+	expiresAt := time.Now().UTC().Add(s.cfg.SessionDuration())
+	if _, err := s.repo.CreateSession(ctx, userID, tokenHash, userAgent, expiresAt); err != nil {
 		return "", err
 	}
 	return rawToken, nil

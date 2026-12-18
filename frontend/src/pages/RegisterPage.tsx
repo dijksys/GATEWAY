@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Loader2, UserPlus } from "lucide-react";
@@ -35,7 +35,6 @@ export default function RegisterPage() {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
-  const [rememberMe, setRememberMe] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -49,10 +48,6 @@ export default function RegisterPage() {
   // Paso 2 (verificar OTP): accion "register_verify", token y resetKey propios.
   const [verifyTurnstileToken, setVerifyTurnstileToken] = useState("");
   const [verifyResetKey, setVerifyResetKey] = useState(0);
-
-  // Ref sincronizada con el checkbox: la auto-verificación del OTP siempre envía el valor actual.
-  const rememberMeRef = useRef(rememberMe);
-  rememberMeRef.current = rememberMe;
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -160,7 +155,6 @@ export default function RegisterPage() {
         full_name: fullName.trim(),
         email: email.trim(),
         code: submittedCode,
-        remember_me: rememberMeRef.current,
         turnstile_token: token,
       });
       setVerifyTurnstileToken("");
@@ -200,7 +194,6 @@ export default function RegisterPage() {
     setStep("details");
     setCode("");
     setPendingCode(null);
-    setRememberMe(false);
     setError(null);
     setNotice(null);
     setVerifyError(null);
@@ -318,18 +311,7 @@ export default function RegisterPage() {
             autoFocus
           />
 
-          <label className="mt-5 flex items-center justify-center gap-2.5 text-sm text-zinc-600">
-            <input
-              type="checkbox"
-              checked={rememberMe}
-              onChange={(event) => setRememberMe(event.target.checked)}
-              disabled={verifyBusy}
-              className="size-4 rounded border-zinc-300 accent-green-600 disabled:cursor-not-allowed"
-            />
-            Recordarme en este dispositivo
-          </label>
-
-          <div className="mt-3">
+          <div className="mt-5">
             <TurnstileWidget
               action="register_verify"
               onVerify={setVerifyTurnstileToken}

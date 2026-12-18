@@ -57,7 +57,7 @@ func (h *Handler) VerifyRegisterOTP(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	h.setSessionCookie(w, token, in.RememberMe)
+	h.setSessionCookie(w, token)
 	httpresp.OK(w, map[string]any{"user": user})
 }
 
@@ -93,7 +93,7 @@ func (h *Handler) VerifyLoginOTP(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	h.setSessionCookie(w, token, in.RememberMe)
+	h.setSessionCookie(w, token)
 	httpresp.OK(w, map[string]any{"user": user})
 }
 
@@ -176,25 +176,19 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 	}
 }
 
-func (h *Handler) setSessionCookie(w http.ResponseWriter, token string, rememberMe bool) {
-	cookie := &http.Cookie{
+func (h *Handler) setSessionCookie(w http.ResponseWriter, token string) {
+	ttl := h.cfg.SessionDuration()
+	http.SetCookie(w, &http.Cookie{
 		Name:     middleware.SessionCookieName,
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
 		Secure:   h.cfg.CookieSecure,
 		SameSite: http.SameSiteLaxMode,
-	}
-	if rememberMe {
-		// Cookie persistente: sobrevive al cierre del navegador durante 30 dias.
-		cookie.MaxAge = int(h.cfg.RememberSessionTTL.Seconds())
-		cookie.Expires = time.Now().UTC().Add(h.cfg.RememberSessionTTL)
-	} else {
-		// Cookie de sesion volatil: sin Max-Age ni Expires el navegador la borra al cerrarse.
-		cookie.MaxAge = 0
-		cookie.Expires = time.Time{}
-	}
-	http.SetCookie(w, cookie)
+		// Cookie persistente: sobrevive al cierre del navegador durante 30 días absolutos.
+		MaxAge:  int(ttl.Seconds()),
+		Expires: time.Now().UTC().Add(ttl),
+	})
 }
 
 func (h *Handler) clearSessionCookie(w http.ResponseWriter) {

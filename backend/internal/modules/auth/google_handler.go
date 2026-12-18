@@ -115,8 +115,8 @@ func (h *Handler) GoogleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Sesión de GATEWAY normal (remember_me=false): cookie volátil sin Max-Age/Expires.
-	h.setSessionCookie(w, token, false)
+	// Sesión persistente de GATEWAY: misma política de 30 días que OTP.
+	h.setSessionCookie(w, token)
 	http.Redirect(w, r, h.frontendURL("/continue"), http.StatusSeeOther)
 }
 

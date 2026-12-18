@@ -52,13 +52,12 @@ func (f *fakeGoogleProvider) ExchangeCode(_ context.Context, code, codeVerifier,
 
 func googleTestConfig(enabled bool) config.Config {
 	return config.Config{
-		GoogleOAuthEnabled: enabled,
-		GoogleClientID:     "client-id.apps.googleusercontent.com",
-		GoogleClientSecret: "super-secret-value",
-		GoogleRedirectURL:  "http://localhost:3000/api/v1/auth/google/callback",
-		FrontendOrigin:     "http://localhost:3000",
-		SessionTTL:         12 * time.Hour,
-		RememberSessionTTL: 30 * 24 * time.Hour,
+		GoogleOAuthEnabled:   enabled,
+		GoogleClientID:       "client-id.apps.googleusercontent.com",
+		GoogleClientSecret:   "super-secret-value",
+		GoogleRedirectURL:    "http://localhost:3000/api/v1/auth/google/callback",
+		FrontendOrigin:       "http://localhost:3000",
+		PersistentSessionTTL: 30 * 24 * time.Hour,
 	}
 }
 

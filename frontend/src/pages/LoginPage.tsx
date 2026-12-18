@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowRight, Loader2, Mail } from "lucide-react";
@@ -36,7 +36,6 @@ export default function LoginPage() {
   const [step, setStep] = useState<Step>("email");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
-  const [rememberMe, setRememberMe] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -50,10 +49,6 @@ export default function LoginPage() {
   // Paso 2 (verificar OTP): accion "login_verify", token y resetKey propios.
   const [verifyTurnstileToken, setVerifyTurnstileToken] = useState("");
   const [verifyResetKey, setVerifyResetKey] = useState(0);
-
-  // Ref sincronizada con el checkbox: la auto-verificación del OTP siempre envía el valor actual.
-  const rememberMeRef = useRef(rememberMe);
-  rememberMeRef.current = rememberMe;
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -170,7 +165,6 @@ export default function LoginPage() {
       await api.verifyLoginOtp({
         email: email.trim(),
         code: submittedCode,
-        remember_me: rememberMeRef.current,
         turnstile_token: token,
       });
       setVerifyTurnstileToken("");
@@ -210,7 +204,6 @@ export default function LoginPage() {
     setStep("email");
     setCode("");
     setPendingCode(null);
-    setRememberMe(false);
     setError(null);
     setNotice(null);
     setVerifyError(null);
@@ -305,18 +298,7 @@ export default function LoginPage() {
             autoFocus
           />
 
-          <label className="mt-5 flex items-center justify-center gap-2.5 text-sm text-zinc-600">
-            <input
-              type="checkbox"
-              checked={rememberMe}
-              onChange={(event) => setRememberMe(event.target.checked)}
-              disabled={verifyBusy}
-              className="size-4 rounded border-zinc-300 accent-green-600 disabled:cursor-not-allowed"
-            />
-            Recordarme en este dispositivo
-          </label>
-
-          <div className="mt-3">
+          <div className="mt-5">
             <TurnstileWidget
               action="login_verify"
               onVerify={setVerifyTurnstileToken}
