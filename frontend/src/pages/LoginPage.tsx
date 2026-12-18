@@ -257,27 +257,25 @@ export default function LoginPage() {
             />
           </div>
 
-          <div>
-            <TurnstileWidget
-              action="login"
-              onVerify={setRequestToken}
-              onExpire={clearRequestToken}
-              onError={clearRequestToken}
-              resetKey={requestResetKey}
-            />
-
-            <button
-              type="submit"
-              className={`${primaryButtonClass} mt-3`}
-              disabled={loading || email.trim() === "" || !requestToken}
-            >
-              {loading ? <Loader2 className="size-4 animate-spin" /> : <Mail className="size-4" />}
-              Enviar código
-              {loading ? null : <ArrowRight className="size-4" />}
-            </button>
-          </div>
+          <button
+            type="submit"
+            className={primaryButtonClass}
+            disabled={loading || email.trim() === "" || !requestToken}
+          >
+            {loading ? <Loader2 className="size-4 animate-spin" /> : <Mail className="size-4" />}
+            Enviar código
+            {loading ? null : <ArrowRight className="size-4" />}
+          </button>
 
           <GoogleAuthButton />
+
+          <TurnstileWidget
+            action="login"
+            onVerify={setRequestToken}
+            onExpire={clearRequestToken}
+            onError={clearRequestToken}
+            resetKey={requestResetKey}
+          />
 
           <p className="text-center text-sm text-zinc-500">
             ¿No tienes cuenta?{" "}

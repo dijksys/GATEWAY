@@ -265,32 +265,30 @@ export default function RegisterPage() {
             />
           </div>
 
-          <div>
-            <TurnstileWidget
-              action="register"
-              onVerify={setRequestToken}
-              onExpire={clearRequestToken}
-              onError={clearRequestToken}
-              resetKey={requestResetKey}
-            />
-
-            <button
-              type="submit"
-              className={`${primaryButtonClass} mt-3`}
-              disabled={
-                loading || fullName.trim() === "" || email.trim() === "" || !requestToken
-              }
-            >
-              {loading ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <UserPlus className="size-4" />
-              )}
-              Continuar
-            </button>
-          </div>
+          <button
+            type="submit"
+            className={primaryButtonClass}
+            disabled={
+              loading || fullName.trim() === "" || email.trim() === "" || !requestToken
+            }
+          >
+            {loading ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <UserPlus className="size-4" />
+            )}
+            Continuar
+          </button>
 
           <GoogleAuthButton />
+
+          <TurnstileWidget
+            action="register"
+            onVerify={setRequestToken}
+            onExpire={clearRequestToken}
+            onError={clearRequestToken}
+            resetKey={requestResetKey}
+          />
 
           <p className="text-center text-sm text-zinc-500">
             ¿Ya tienes cuenta?{" "}
