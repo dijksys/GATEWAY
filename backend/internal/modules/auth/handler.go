@@ -155,9 +155,9 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 
 	switch {
 	case errors.Is(err, users.ErrEmailExists):
-		httpresp.Error(w, http.StatusConflict, "email_exists", "Ya existe una cuenta con este correo electrónico.")
+		httpresp.Error(w, http.StatusConflict, "email_exists", "Ya existe una cuenta registrada con acceso mediante código para este correo. Inicia sesión con tu código de verificación.")
 	case errors.Is(err, users.ErrNotFound):
-		httpresp.Error(w, http.StatusNotFound, "user_not_found", "No existe una cuenta con este correo electrónico.")
+		httpresp.Error(w, http.StatusNotFound, "user_not_found", "No existe una cuenta con acceso mediante código para este correo electrónico.")
 	case errors.Is(err, ErrInvalidOTP):
 		httpresp.Error(w, http.StatusBadRequest, "invalid_otp", "El código es incorrecto. Verifica e intenta de nuevo.")
 	case errors.Is(err, ErrOTPExpired):

@@ -42,14 +42,15 @@ func (s *Service) RequestRegisterOTP(ctx context.Context, in RegisterRequestOTPI
 		return err
 	}
 
-	exists, err := s.users.ExistsByEmail(ctx, in.Email)
+	email := users.NormalizeEmail(in.Email)
+	exists, err := s.repo.IdentityExists(ctx, ProviderEmailOTP, email)
 	if err != nil {
 		return err
 	}
 	if exists {
 		return users.ErrEmailExists
 	}
-	return s.issueOTP(ctx, in.Email, in.FullName, PurposeRegister)
+	return s.issueOTP(ctx, email, in.FullName, PurposeRegister)
 }
 
 func (s *Service) RequestLoginOTP(ctx context.Context, in LoginRequestOTPInput, clientIP string) error {
@@ -59,7 +60,8 @@ func (s *Service) RequestLoginOTP(ctx context.Context, in LoginRequestOTPInput, 
 		return err
 	}
 
-	user, err := s.users.FindByEmail(ctx, in.Email)
+	email := users.NormalizeEmail(in.Email)
+	user, err := s.repo.FindUserByIdentity(ctx, ProviderEmailOTP, email)
 	if err != nil {
 		return err
 	}
@@ -80,11 +82,12 @@ func (s *Service) VerifyRegister(ctx context.Context, in RegisterVerifyInput, us
 	if err := s.verifyTurnstile(ctx, in.TurnstileToken, clientIP, TurnstileActionRegisterVerify); err != nil {
 		return users.User{}, "", err
 	}
-	if err := s.verifyOTP(ctx, in.Email, PurposeRegister, in.Code); err != nil {
+	email := users.NormalizeEmail(in.Email)
+	if err := s.verifyOTP(ctx, email, PurposeRegister, in.Code); err != nil {
 		return users.User{}, "", err
 	}
 
-	user, err := s.users.Create(ctx, in.Email, in.FullName)
+	user, err := s.repo.CreateOTPUser(ctx, email, in.FullName)
 	if err != nil {
 		return users.User{}, "", err
 	}
@@ -102,11 +105,12 @@ func (s *Service) VerifyLogin(ctx context.Context, in LoginVerifyInput, userAgen
 	if err := s.verifyTurnstile(ctx, in.TurnstileToken, clientIP, TurnstileActionLoginVerify); err != nil {
 		return users.User{}, "", err
 	}
-	if err := s.verifyOTP(ctx, in.Email, PurposeLogin, in.Code); err != nil {
+	email := users.NormalizeEmail(in.Email)
+	if err := s.verifyOTP(ctx, email, PurposeLogin, in.Code); err != nil {
 		return users.User{}, "", err
 	}
 
-	user, err := s.users.FindByEmail(ctx, in.Email)
+	user, err := s.repo.FindUserByIdentity(ctx, ProviderEmailOTP, email)
 	if err != nil {
 		if errors.Is(err, users.ErrNotFound) {
 			return users.User{}, "", ErrInvalidOTP

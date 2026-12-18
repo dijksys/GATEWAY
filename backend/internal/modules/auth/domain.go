@@ -15,6 +15,18 @@ const (
 	PurposeRegister = "register"
 )
 
+// Proveedores e orígenes canónicos de identidad. La autenticación se resuelve
+// exclusivamente por la pareja (provider, provider_subject).
+const (
+	ProviderEmailOTP = "email_otp"
+	ProviderGoogle   = "google"
+
+	LinkOriginOTPSignup      = "otp_signup"
+	LinkOriginGoogleSignup   = "google_signup"
+	LinkOriginLegacyAutoLink = "legacy_auto_link"
+	LinkOriginNeedsReview    = "needs_review"
+)
+
 // Acciones de Turnstile esperadas por cada endpoint. El widget del frontend
 // debe declarar exactamente la misma acción para que el token sea válido.
 const (
@@ -32,7 +44,6 @@ var (
 	ErrSessionNotFound = errors.New("session not found")
 	ErrInvalidSession  = errors.New("invalid session")
 
-	ErrGoogleAccountExists   = errors.New("google email matches an existing local account")
 	ErrGoogleInvalidIdentity = errors.New("invalid google identity")
 )
 

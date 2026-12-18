@@ -10,7 +10,7 @@ import (
 
 var (
 	ErrNotFound    = errors.New("user not found")
-	ErrEmailExists = errors.New("email already exists")
+	ErrEmailExists = errors.New("otp identity already exists")
 )
 
 var emailPattern = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)

@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"crypto/subtle"
-	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -19,7 +18,6 @@ const (
 	googleErrorCancelled     = "google_oauth_cancelled"
 	googleErrorFailed        = "google_oauth_failed"
 	googleErrorNotConfigured = "google_oauth_not_configured"
-	googleErrorAccountExists = "google_oauth_account_exists"
 )
 
 func (h *Handler) googleEnabled() bool {
@@ -112,11 +110,6 @@ func (h *Handler) GoogleCallback(w http.ResponseWriter, r *http.Request) {
 
 	_, token, err := h.svc.LoginWithGoogle(ctx, identity, r.UserAgent())
 	if err != nil {
-		if errors.Is(err, ErrGoogleAccountExists) {
-			h.logGoogleError("account_exists")
-			h.redirectGoogleError(w, r, googleErrorAccountExists)
-			return
-		}
 		h.logGoogleError("resolve_user")
 		h.redirectGoogleError(w, r, googleErrorFailed)
 		return

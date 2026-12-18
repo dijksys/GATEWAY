@@ -18,7 +18,6 @@ import (
 )
 
 const (
-	googleProviderName = "google"
 	googleIssuer       = "https://accounts.google.com"
 	googleCallbackPath = "/api/v1/auth/google/callback"
 

@@ -33,8 +33,6 @@ const OAUTH_ERROR_MESSAGES: Record<string, string> = {
     "Se canceló el acceso con Google. Puedes intentarlo de nuevo o usar un código por correo.",
   google_oauth_failed: "No se pudo completar el acceso con Google. Inténtalo de nuevo.",
   google_oauth_not_configured: "El acceso con Google no está disponible en este momento.",
-  google_oauth_account_exists:
-    "Este correo ya tiene una cuenta registrada mediante código de acceso. Inicia sesión con tu código enviado por correo electrónico. Google no está vinculado a esta cuenta.",
 };
 
 /** Devuelve el mensaje en español solo para códigos OAuth de la lista blanca. */

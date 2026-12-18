@@ -59,12 +59,30 @@ func cleanupUserByEmail(t *testing.T, pool *pgxpool.Pool, email string) {
 	})
 }
 
-func TestResolveGoogleUserNewAndLinked(t *testing.T) {
+func integrationConfig() config.Config {
+	return config.Config{
+		AppEnv:             "development",
+		FrontendOrigin:     "http://localhost:3000",
+		CookieSecure:       false,
+		GoogleOAuthEnabled: true,
+		GoogleClientID:     "client-id.apps.googleusercontent.com",
+		GoogleClientSecret: "super-secret-value",
+		GoogleRedirectURL:  "http://localhost:3000/api/v1/auth/google/callback",
+		OTPSecret:          "test-otp-secret",
+		OTPExpiry:          10 * time.Minute,
+		OTPCooldown:        time.Minute,
+		OTPMaxAttempts:     5,
+		SessionTTL:         12 * time.Hour,
+		RememberSessionTTL: 30 * 24 * time.Hour,
+	}
+}
+
+func TestResolveGoogleUserPolicy(t *testing.T) {
 	pool := testDB(t)
 	repo := NewRepository(pool)
 	ctx := context.Background()
 
-	t.Run("usuario nuevo crea cuenta e identidad una sola vez", func(t *testing.T) {
+	t.Run("usuario nuevo crea cuenta e identidad google_signup una sola vez", func(t *testing.T) {
 		email := uniqueGoogleEmail("nuevo")
 		cleanupUserByEmail(t, pool, email)
 		subject := "sub-nuevo-" + email
@@ -84,7 +102,7 @@ func TestResolveGoogleUserNewAndLinked(t *testing.T) {
 		).Scan(&linkedUserID, &provider, &providerSubject, &emailAtLink, &linkOrigin); err != nil {
 			t.Fatalf("identidad no creada: %v", err)
 		}
-		if linkedUserID != user.ID || provider != "google" || providerSubject != subject || emailAtLink != email || linkOrigin != googleLinkOriginSignup {
+		if linkedUserID != user.ID || provider != ProviderGoogle || providerSubject != subject || emailAtLink != email || linkOrigin != LinkOriginGoogleSignup {
 			t.Errorf("identidad inesperada: user=%s provider=%s sub=%s email=%s origin=%s", linkedUserID, provider, providerSubject, emailAtLink, linkOrigin)
 		}
 
@@ -104,96 +122,86 @@ func TestResolveGoogleUserNewAndLinked(t *testing.T) {
 		}
 	})
 
-	t.Run("usuario OTP verificado existente se rechaza sin vincular", func(t *testing.T) {
-		email := uniqueGoogleEmail("local")
+	t.Run("Google con correo de cuenta OTP crea una cuenta distinta sin vincular", func(t *testing.T) {
+		email := uniqueGoogleEmail("cruce")
 		cleanupUserByEmail(t, pool, email)
-		var localID string
-		if err := pool.QueryRow(ctx,
-			`INSERT INTO users (email, full_name, email_verified) VALUES ($1, 'Nombre Local', TRUE) RETURNING id::text`, email,
-		).Scan(&localID); err != nil {
-			t.Fatalf("insertar usuario local: %v", err)
+		otpUser, err := repo.CreateOTPUser(ctx, email, "Cuenta OTP")
+		if err != nil {
+			t.Fatalf("CreateOTPUser() error = %v", err)
 		}
-		subject := "sub-local-" + email
+		subject := "sub-cruce-" + email
 
-		_, err := repo.ResolveGoogleUser(ctx, subject, email, "Nombre Google")
-		if !errors.Is(err, ErrGoogleAccountExists) {
-			t.Fatalf("ResolveGoogleUser() error = %v, want ErrGoogleAccountExists", err)
-		}
-		var identitiesCount int
-		_ = pool.QueryRow(ctx,
-			`SELECT count(*) FROM user_identities WHERE provider = 'google' AND provider_subject = $1`, subject,
-		).Scan(&identitiesCount)
-		if identitiesCount != 0 {
-			t.Errorf("no debe crearse identidad para una cuenta OTP existente (count=%d)", identitiesCount)
-		}
-		var emailStored, fullName string
-		var verified bool
-		if err := pool.QueryRow(ctx,
-			`SELECT email, full_name, email_verified FROM users WHERE id = $1::uuid`, localID,
-		).Scan(&emailStored, &fullName, &verified); err != nil {
-			t.Fatalf("leer usuario local: %v", err)
-		}
-		if emailStored != email || fullName != "Nombre Local" || !verified {
-			t.Errorf("el usuario local no debió modificarse: email=%q fullName=%q verified=%v", emailStored, fullName, verified)
-		}
-	})
-
-	t.Run("usuario local sin verificar no se vincula", func(t *testing.T) {
-		email := uniqueGoogleEmail("sinverificar")
-		cleanupUserByEmail(t, pool, email)
-		var localID string
-		if err := pool.QueryRow(ctx,
-			`INSERT INTO users (email, full_name, email_verified) VALUES ($1, 'Pendiente', FALSE) RETURNING id::text`, email,
-		).Scan(&localID); err != nil {
-			t.Fatalf("insertar usuario no verificado: %v", err)
-		}
-		subject := "sub-sinverificar-" + email
-
-		_, err := repo.ResolveGoogleUser(ctx, subject, email, "Nombre Google")
-		if !errors.Is(err, ErrGoogleAccountExists) {
-			t.Fatalf("ResolveGoogleUser() error = %v, want ErrGoogleAccountExists", err)
-		}
-		var identitiesCount int
-		_ = pool.QueryRow(ctx, `SELECT count(*) FROM user_identities WHERE provider_subject = $1`, subject).Scan(&identitiesCount)
-		if identitiesCount != 0 {
-			t.Errorf("no debe crearse identidad para usuario sin verificar (count=%d)", identitiesCount)
-		}
-		var verified bool
-		var fullName string
-		_ = pool.QueryRow(ctx, `SELECT email_verified, full_name FROM users WHERE id = $1::uuid`, localID).Scan(&verified, &fullName)
-		if verified || fullName != "Pendiente" {
-			t.Errorf("el usuario local no debió modificarse: verified=%v fullName=%q", verified, fullName)
-		}
-	})
-
-	t.Run("identidad explicit existente permite iniciar sesion", func(t *testing.T) {
-		email := uniqueGoogleEmail("explicit")
-		cleanupUserByEmail(t, pool, email)
-		var localID string
-		if err := pool.QueryRow(ctx,
-			`INSERT INTO users (email, full_name, email_verified) VALUES ($1, 'Vinculada Explicit', TRUE) RETURNING id::text`, email,
-		).Scan(&localID); err != nil {
-			t.Fatalf("insertar usuario local: %v", err)
-		}
-		subject := "sub-explicit-" + email
-		if _, err := pool.Exec(ctx,
-			`INSERT INTO user_identities (user_id, provider, provider_subject, email_at_link, link_origin)
-			 VALUES ($1::uuid, 'google', $2, $3, $4)`,
-			localID, subject, email, googleLinkOriginExplicit,
-		); err != nil {
-			t.Fatalf("insertar identidad explicit: %v", err)
-		}
-		user, err := repo.ResolveGoogleUser(ctx, subject, email, "Otro Nombre")
+		googleUser, err := repo.ResolveGoogleUser(ctx, subject, email, "Cuenta Google")
 		if err != nil {
 			t.Fatalf("ResolveGoogleUser() error = %v", err)
 		}
-		if user.ID != localID || user.FullName != "Vinculada Explicit" {
-			t.Errorf("debió autenticar el usuario vinculado explícitamente: %+v", user)
+		if googleUser.ID == otpUser.ID {
+			t.Fatalf("Google reutilizó la cuenta OTP: %s", googleUser.ID)
+		}
+		if googleUser.Email != email || googleUser.FullName != "Cuenta Google" || !googleUser.EmailVerified {
+			t.Errorf("cuenta Google inesperada: %+v", googleUser)
+		}
+
+		var storedOTPName string
+		if err := pool.QueryRow(ctx, `SELECT full_name FROM users WHERE id = $1::uuid`, otpUser.ID).Scan(&storedOTPName); err != nil {
+			t.Fatalf("leer cuenta OTP: %v", err)
+		}
+		if storedOTPName != "Cuenta OTP" {
+			t.Errorf("la cuenta OTP cambió de nombre: %q", storedOTPName)
+		}
+
+		rows, err := pool.Query(ctx,
+			`SELECT i.provider, i.provider_subject, i.user_id::text, i.link_origin
+			 FROM user_identities i JOIN users u ON u.id = i.user_id
+			 WHERE u.email = $1 ORDER BY i.provider`, email)
+		if err != nil {
+			t.Fatalf("leer identidades: %v", err)
+		}
+		defer rows.Close()
+		got := map[string]string{}
+		providerSubjects := map[string]string{}
+		for rows.Next() {
+			var provider, providerSubject, userID, linkOrigin string
+			if err := rows.Scan(&provider, &providerSubject, &userID, &linkOrigin); err != nil {
+				t.Fatalf("scan identidad: %v", err)
+			}
+			got[provider] = userID + "|" + linkOrigin
+			providerSubjects[provider] = providerSubject
+		}
+		if len(got) != 2 || got[ProviderEmailOTP] != otpUser.ID+"|"+LinkOriginOTPSignup || got[ProviderGoogle] != googleUser.ID+"|"+LinkOriginGoogleSignup {
+			t.Errorf("identidades inesperadas: %v subjects=%v", got, providerSubjects)
+		}
+		if providerSubjects[ProviderEmailOTP] != email || providerSubjects[ProviderGoogle] != subject {
+			t.Errorf("provider_subject incorrecto: %v", providerSubjects)
 		}
 	})
 
-	for _, origin := range []string{googleLinkOriginLegacyAutoLink, googleLinkOriginNeedsReview} {
-		t.Run("identidad "+origin+" se rechaza", func(t *testing.T) {
+	t.Run("Google crea cuenta nueva aunque exista una fila local sin identidad con el mismo correo", func(t *testing.T) {
+		email := uniqueGoogleEmail("local-sin-identidad")
+		cleanupUserByEmail(t, pool, email)
+		var localID string
+		if err := pool.QueryRow(ctx,
+			`INSERT INTO users (email, full_name, email_verified) VALUES ($1, 'Local Sin Identidad', FALSE) RETURNING id::text`, email,
+		).Scan(&localID); err != nil {
+			t.Fatalf("insertar usuario local: %v", err)
+		}
+		subject := "sub-local-sin-identidad-" + email
+		user, err := repo.ResolveGoogleUser(ctx, subject, email, "Google Nuevo")
+		if err != nil {
+			t.Fatalf("ResolveGoogleUser() error = %v", err)
+		}
+		if user.ID == localID || user.FullName != "Google Nuevo" {
+			t.Errorf("debió crear una cuenta Google independiente: %+v local=%s", user, localID)
+		}
+		var usersCount int
+		_ = pool.QueryRow(ctx, `SELECT count(*) FROM users WHERE email = $1`, email).Scan(&usersCount)
+		if usersCount != 2 {
+			t.Errorf("usuarios con el email = %d, want 2", usersCount)
+		}
+	})
+
+	for _, origin := range []string{LinkOriginLegacyAutoLink, LinkOriginNeedsReview} {
+		t.Run("identidad "+origin+" no autentica", func(t *testing.T) {
 			email := uniqueGoogleEmail(origin)
 			cleanupUserByEmail(t, pool, email)
 			var localID string
@@ -211,18 +219,14 @@ func TestResolveGoogleUserNewAndLinked(t *testing.T) {
 				t.Fatalf("insertar identidad %s: %v", origin, err)
 			}
 			_, err := repo.ResolveGoogleUser(ctx, subject, email, "Nombre Google")
-			if !errors.Is(err, ErrGoogleAccountExists) {
-				t.Fatalf("ResolveGoogleUser() error = %v, want ErrGoogleAccountExists", err)
+			if !errors.Is(err, ErrGoogleInvalidIdentity) {
+				t.Fatalf("ResolveGoogleUser() error = %v, want ErrGoogleInvalidIdentity", err)
 			}
-			var identityCount int
-			var storedOrigin string
-			if err := pool.QueryRow(ctx,
-				`SELECT count(*), min(link_origin) FROM user_identities WHERE user_id = $1::uuid`, localID,
-			).Scan(&identityCount, &storedOrigin); err != nil {
-				t.Fatalf("leer identidad: %v", err)
-			}
-			if identityCount != 1 || storedOrigin != origin {
-				t.Errorf("no debe convertirse la identidad heredada: count=%d origin=%q", identityCount, storedOrigin)
+			var usersCount, identitiesCount int
+			_ = pool.QueryRow(ctx, `SELECT count(*) FROM users WHERE email = $1`, email).Scan(&usersCount)
+			_ = pool.QueryRow(ctx, `SELECT count(*) FROM user_identities WHERE user_id = $1::uuid`, localID).Scan(&identitiesCount)
+			if usersCount != 1 || identitiesCount != 1 {
+				t.Errorf("no debe crearse otra cuenta ni modificar la identidad: users=%d identities=%d", usersCount, identitiesCount)
 			}
 		})
 	}
@@ -239,8 +243,8 @@ func TestResolveGoogleUserNewAndLinked(t *testing.T) {
 		}
 		var origin string
 		_ = pool.QueryRow(ctx, `SELECT link_origin FROM user_identities WHERE provider_subject = $1`, "sub-fallback-"+email).Scan(&origin)
-		if origin != googleLinkOriginSignup {
-			t.Errorf("link_origin = %q, want %q", origin, googleLinkOriginSignup)
+		if origin != LinkOriginGoogleSignup {
+			t.Errorf("link_origin = %q, want %q", origin, LinkOriginGoogleSignup)
 		}
 	})
 }
@@ -271,19 +275,19 @@ func TestResolveGoogleUserConcurrent(t *testing.T) {
 			if errs[i] != nil {
 				t.Fatalf("goroutine %d error = %v", i, errs[i])
 			}
-		}
-		if results[0].ID != results[1].ID {
-			t.Errorf("IDs distintos: %s vs %s", results[0].ID, results[1].ID)
+			if results[i].ID != results[0].ID {
+				t.Errorf("IDs distintos: %s vs %s", results[i].ID, results[0].ID)
+			}
 		}
 		var usersCount, identitiesCount int
 		_ = pool.QueryRow(ctx, `SELECT count(*) FROM users WHERE email = $1`, email).Scan(&usersCount)
-		_ = pool.QueryRow(ctx, `SELECT count(*) FROM user_identities WHERE provider_subject = $1`, subject).Scan(&identitiesCount)
+		_ = pool.QueryRow(ctx, `SELECT count(*) FROM user_identities i JOIN users u ON u.id = i.user_id WHERE u.email = $1`, email).Scan(&identitiesCount)
 		if usersCount != 1 || identitiesCount != 1 {
 			t.Errorf("concurrencia duplicó filas: users=%d identities=%d", usersCount, identitiesCount)
 		}
 	})
 
-	t.Run("dos subjects concurrentes con el mismo email nuevo solo uno crea la cuenta", func(t *testing.T) {
+	t.Run("dos subjects concurrentes con el mismo email crean dos cuentas Google", func(t *testing.T) {
 		email := uniqueGoogleEmail("concurrente-email")
 		cleanupUserByEmail(t, pool, email)
 		subjects := []string{"sub-a-" + email, "sub-b-" + email}
@@ -300,66 +304,22 @@ func TestResolveGoogleUserConcurrent(t *testing.T) {
 		}
 		wg.Wait()
 
-		successes, rejected := 0, 0
-		var winner users.User
 		for i := 0; i < 2; i++ {
-			switch {
-			case errs[i] == nil:
-				successes++
-				winner = results[i]
-			case errors.Is(errs[i], ErrGoogleAccountExists):
-				rejected++
-			default:
-				t.Fatalf("goroutine %d error inesperado = %v", i, errs[i])
+			if errs[i] != nil {
+				t.Fatalf("goroutine %d error = %v", i, errs[i])
 			}
 		}
-		if successes != 1 || rejected != 1 {
-			t.Fatalf("resultados = %d éxitos y %d rechazos, want 1 y 1", successes, rejected)
+		if results[0].ID == results[1].ID {
+			t.Errorf("dos subjects distintos no deben compartir cuenta: %s", results[0].ID)
 		}
-		var usersCount, identitiesCount int
-		var origin, identityUserID string
+		var usersCount, identitiesCount, distinctUsers int
 		_ = pool.QueryRow(ctx, `SELECT count(*) FROM users WHERE email = $1`, email).Scan(&usersCount)
-		if err := pool.QueryRow(ctx,
-			`SELECT count(*), min(link_origin), min(user_id::text)
+		_ = pool.QueryRow(ctx,
+			`SELECT count(*), count(DISTINCT i.user_id)
 			 FROM user_identities i JOIN users u ON u.id = i.user_id WHERE u.email = $1`, email,
-		).Scan(&identitiesCount, &origin, &identityUserID); err != nil {
-			t.Fatalf("leer identidades: %v", err)
-		}
-		if usersCount != 1 || identitiesCount != 1 || identityUserID != winner.ID || origin != googleLinkOriginSignup {
-			t.Errorf("estado concurrente inesperado: users=%d identities=%d identityUser=%s winner=%s origin=%q",
-				usersCount, identitiesCount, identityUserID, winner.ID, origin)
-		}
-	})
-
-	t.Run("dos subjects concurrentes contra cuenta OTP existente no vinculan", func(t *testing.T) {
-		email := uniqueGoogleEmail("concurrente-otp")
-		cleanupUserByEmail(t, pool, email)
-		var localID string
-		if err := pool.QueryRow(ctx,
-			`INSERT INTO users (email, full_name, email_verified) VALUES ($1, 'Cuenta OTP', TRUE) RETURNING id::text`, email,
-		).Scan(&localID); err != nil {
-			t.Fatalf("insertar usuario local: %v", err)
-		}
-
-		errs := make([]error, 2)
-		var wg sync.WaitGroup
-		for i := 0; i < 2; i++ {
-			wg.Add(1)
-			go func(i int) {
-				defer wg.Done()
-				_, errs[i] = repo.ResolveGoogleUser(ctx, fmt.Sprintf("sub-otp-%d-%s", i, email), email, "Google")
-			}(i)
-		}
-		wg.Wait()
-		for i := 0; i < 2; i++ {
-			if !errors.Is(errs[i], ErrGoogleAccountExists) {
-				t.Errorf("goroutine %d error = %v, want ErrGoogleAccountExists", i, errs[i])
-			}
-		}
-		var identitiesCount int
-		_ = pool.QueryRow(ctx, `SELECT count(*) FROM user_identities WHERE user_id = $1::uuid`, localID).Scan(&identitiesCount)
-		if identitiesCount != 0 {
-			t.Errorf("no debe crearse identidad para cuenta OTP existente (count=%d)", identitiesCount)
+		).Scan(&identitiesCount, &distinctUsers)
+		if usersCount != 2 || identitiesCount != 2 || distinctUsers != 2 {
+			t.Errorf("estado concurrente inesperado: users=%d identities=%d distinctUsers=%d", usersCount, identitiesCount, distinctUsers)
 		}
 	})
 }
@@ -368,13 +328,6 @@ func TestOTPFlowsStillWork(t *testing.T) {
 	pool := testDB(t)
 	ctx := context.Background()
 	cfg := integrationConfig()
-	cfg.AppEnv = "development"
-	cfg.FrontendOrigin = "http://localhost:3000"
-	cfg.CookieSecure = false
-	cfg.OTPSecret = "test-otp-secret"
-	cfg.OTPExpiry = 10 * time.Minute
-	cfg.OTPMaxAttempts = 5
-	cfg.OTPCooldown = time.Minute
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	usersSvc := users.NewService(users.NewRepository(pool))
 	repo := NewRepository(pool)
@@ -398,6 +351,15 @@ func TestOTPFlowsStillWork(t *testing.T) {
 	if user.Email != email || !user.EmailVerified || token == "" {
 		t.Fatalf("registro OTP inesperado: user=%+v tokenVacío=%v", user, token == "")
 	}
+	var provider, subject, origin string
+	if err := pool.QueryRow(ctx,
+		`SELECT provider, provider_subject, link_origin FROM user_identities WHERE user_id = $1::uuid`, user.ID,
+	).Scan(&provider, &subject, &origin); err != nil {
+		t.Fatalf("leer identidad OTP: %v", err)
+	}
+	if provider != ProviderEmailOTP || subject != email || origin != LinkOriginOTPSignup {
+		t.Errorf("identidad OTP inesperada: provider=%q subject=%q origin=%q", provider, subject, origin)
+	}
 	principal, err := svc.ResolveSession(ctx, token)
 	if err != nil {
 		t.Fatalf("ResolveSession() tras registro error = %v", err)
@@ -419,19 +381,6 @@ func TestOTPFlowsStillWork(t *testing.T) {
 	}
 	if loginUser.ID != user.ID || loginToken == "" {
 		t.Fatalf("login OTP inesperado: user=%+v tokenVacío=%v", loginUser, loginToken == "")
-	}
-}
-
-func integrationConfig() config.Config {
-	return config.Config{
-		GoogleOAuthEnabled: true,
-		GoogleClientID:     "client-id.apps.googleusercontent.com",
-		GoogleClientSecret: "super-secret-value",
-		GoogleRedirectURL:  "http://localhost:3000/api/v1/auth/google/callback",
-		FrontendOrigin:     "https://gateway.example",
-		CookieSecure:       true,
-		SessionTTL:         12 * time.Hour,
-		RememberSessionTTL: 30 * 24 * time.Hour,
 	}
 }
 
@@ -464,15 +413,15 @@ func TestGoogleCallbackIntegrationCreatesLocalSession(t *testing.T) {
 		if rec.Code != http.StatusSeeOther {
 			t.Fatalf("status = %d, want 303 (%s)", rec.Code, rec.Body.String())
 		}
-		if got := rec.Header().Get("Location"); got != "https://gateway.example/continue" {
-			t.Errorf("Location = %q, want https://gateway.example/continue (sin open redirect)", got)
+		if got := rec.Header().Get("Location"); got != "http://localhost:3000/continue" {
+			t.Errorf("Location = %q, want http://localhost:3000/continue (sin open redirect)", got)
 		}
 		cookies := rec.Result().Cookies()
 		sessionCookie := findCookie(cookies, "auth_session")
 		if sessionCookie == nil || sessionCookie.Value == "" {
 			t.Fatalf("no se emitió auth_session: %v", cookies)
 		}
-		if !sessionCookie.HttpOnly || !sessionCookie.Secure || sessionCookie.SameSite != http.SameSiteLaxMode || sessionCookie.Path != "/" {
+		if !sessionCookie.HttpOnly || sessionCookie.Secure || sessionCookie.SameSite != http.SameSiteLaxMode || sessionCookie.Path != "/" {
 			t.Errorf("atributos de auth_session incorrectos: %+v", sessionCookie)
 		}
 		if sessionCookie.MaxAge != 0 || !sessionCookie.Expires.IsZero() {
@@ -493,14 +442,14 @@ func TestGoogleCallbackIntegrationCreatesLocalSession(t *testing.T) {
 		if userEmail != email || fullName != "Usuario Google" || !emailVerified {
 			t.Errorf("usuario creado inesperado: email=%q fullName=%q verified=%v", userEmail, fullName, emailVerified)
 		}
-		var origin string
+		var providerName, providerSubject, origin string
 		if err := pool.QueryRow(ctx,
-			`SELECT link_origin FROM user_identities WHERE provider = 'google' AND provider_subject = $1`, subject,
-		).Scan(&origin); err != nil {
+			`SELECT provider, provider_subject, link_origin FROM user_identities WHERE user_id = $1::uuid`, userID,
+		).Scan(&providerName, &providerSubject, &origin); err != nil {
 			t.Fatalf("identidad Google no creada: %v", err)
 		}
-		if origin != googleLinkOriginSignup {
-			t.Errorf("link_origin = %q, want %q", origin, googleLinkOriginSignup)
+		if providerName != ProviderGoogle || providerSubject != subject || origin != LinkOriginGoogleSignup {
+			t.Errorf("identidad inesperada: provider=%q subject=%q origin=%q", providerName, providerSubject, origin)
 		}
 
 		tokenHash := security.HashToken(sessionCookie.Value)
@@ -530,7 +479,6 @@ func TestGoogleCallbackIntegrationCreatesLocalSession(t *testing.T) {
 			t.Errorf("principal inesperado: %+v", principal)
 		}
 
-		// El logout local revoca la sesión igual que con OTP.
 		if err := svc.RevokeSession(ctx, principal.SessionID); err != nil {
 			t.Fatalf("RevokeSession() error = %v", err)
 		}
@@ -539,134 +487,12 @@ func TestGoogleCallbackIntegrationCreatesLocalSession(t *testing.T) {
 		}
 	})
 
-	t.Run("callback exitoso en local redirige a localhost y emite cookie HTTP", func(t *testing.T) {
-		email := uniqueGoogleEmail("callback-local")
-		cleanupUserByEmail(t, pool, email)
-		subject := "sub-callback-local-" + email
-		provider := &fakeGoogleProvider{identity: GoogleIdentity{
-			Subject:       subject,
-			Email:         email,
-			EmailVerified: true,
-			Name:          "Usuario Local",
-		}}
-		localCfg := integrationConfig()
-		localCfg.AppEnv = "development"
-		localCfg.FrontendOrigin = "http://localhost:3000/"
-		localCfg.CookieSecure = false
-		if err := localCfg.Validate(); err != nil {
-			t.Fatalf("Validate() error = %v", err)
-		}
-		if localCfg.FrontendOrigin != "http://localhost:3000" {
-			t.Fatalf("FrontendOrigin normalizado = %q", localCfg.FrontendOrigin)
-		}
-		handler := NewHandler(svc, localCfg, provider)
-
-		rec := httptest.NewRecorder()
-		handler.GoogleCallback(rec, validGoogleCallbackRequest("state-local", "nonce-local", "verifier-local"))
-
-		if rec.Code != http.StatusSeeOther {
-			t.Fatalf("status = %d, want 303", rec.Code)
-		}
-		location := rec.Header().Get("Location")
-		if location != "http://localhost:3000/continue" {
-			t.Errorf("Location = %q, want http://localhost:3000/continue", location)
-		}
-		if strings.Contains(location, "evil.example") {
-			t.Errorf("Location no debe apuntar a parámetros externos: %q", location)
-		}
-		cookies := rec.Result().Cookies()
-		sessionCookie := findCookie(cookies, "auth_session")
-		if sessionCookie == nil || sessionCookie.Value == "" {
-			t.Fatalf("no se emitió auth_session: %v", cookies)
-		}
-		if sessionCookie.Secure {
-			t.Error("auth_session no debe llevar Secure con COOKIE_SECURE=false en HTTP local")
-		}
-		if !sessionCookie.HttpOnly || sessionCookie.SameSite != http.SameSiteLaxMode || sessionCookie.Path != "/" {
-			t.Errorf("atributos de auth_session incorrectos: %+v", sessionCookie)
-		}
-		if sessionCookie.MaxAge != 0 || !sessionCookie.Expires.IsZero() {
-			t.Errorf("la sesión de Google debe ser cookie volátil: %+v", sessionCookie)
-		}
-		assertTempCookiesCleared(t, rec)
-		var origin string
-		_ = pool.QueryRow(ctx, `SELECT link_origin FROM user_identities WHERE provider_subject = $1`, subject).Scan(&origin)
-		if origin != googleLinkOriginSignup {
-			t.Errorf("link_origin = %q, want %q", origin, googleLinkOriginSignup)
-		}
-	})
-
-	rejectedCallback := func(t *testing.T, email string, localID string, subject string, expectedVerified bool) {
-		t.Helper()
-		provider := &fakeGoogleProvider{identity: GoogleIdentity{Subject: subject, Email: email, EmailVerified: true, Name: "Google"}}
-		handler := NewHandler(svc, cfg, provider)
-
-		rec := httptest.NewRecorder()
-		handler.GoogleCallback(rec, validGoogleCallbackRequest("state-int2", "nonce-int2", "verifier-int2"))
-
-		if rec.Code != http.StatusSeeOther {
-			t.Fatalf("status = %d, want 303", rec.Code)
-		}
-		location := rec.Header().Get("Location")
-		if location != "https://gateway.example/login?error=google_oauth_account_exists" {
-			t.Errorf("Location = %q, want error google_oauth_account_exists", location)
-		}
-		if strings.Contains(location, email) || strings.Contains(location, subject) {
-			t.Errorf("Location no debe incluir email ni subject: %q", location)
-		}
-		if hasSessionCookie(rec) {
-			t.Error("no debe emitir auth_session para una cuenta local existente")
-		}
-		assertTempCookiesCleared(t, rec)
-		var identitiesCount, sessionsCount int
-		_ = pool.QueryRow(ctx, `SELECT count(*) FROM user_identities WHERE provider_subject = $1`, subject).Scan(&identitiesCount)
-		if identitiesCount != 0 {
-			t.Errorf("no debe crearse identidad Google (count=%d)", identitiesCount)
-		}
-		_ = pool.QueryRow(ctx, `SELECT count(*) FROM sessions WHERE user_id = $1::uuid`, localID).Scan(&sessionsCount)
-		if sessionsCount != 0 {
-			t.Errorf("no debe crearse sesión para la cuenta rechazada (count=%d)", sessionsCount)
-		}
-		var fullName string
-		var verified bool
-		if err := pool.QueryRow(ctx, `SELECT full_name, email_verified FROM users WHERE id = $1::uuid`, localID).Scan(&fullName, &verified); err != nil {
-			t.Fatalf("leer usuario local: %v", err)
-		}
-		if fullName != "Cuenta OTP" || verified != expectedVerified {
-			t.Errorf("el usuario local no debió modificarse: fullName=%q verified=%v", fullName, verified)
-		}
-	}
-
-	t.Run("cuenta OTP verificada se rechaza con codigo de cuenta existente", func(t *testing.T) {
-		email := uniqueGoogleEmail("callback-otp")
-		cleanupUserByEmail(t, pool, email)
-		var localID string
-		if err := pool.QueryRow(ctx,
-			`INSERT INTO users (email, full_name, email_verified) VALUES ($1, 'Cuenta OTP', TRUE) RETURNING id::text`, email,
-		).Scan(&localID); err != nil {
-			t.Fatalf("insertar usuario local: %v", err)
-		}
-		rejectedCallback(t, email, localID, "sub-callback-otp-"+email, true)
-	})
-
-	t.Run("email local sin verificar se rechaza con el mismo codigo", func(t *testing.T) {
-		email := uniqueGoogleEmail("callback-sinverificar")
-		cleanupUserByEmail(t, pool, email)
-		var localID string
-		if err := pool.QueryRow(ctx,
-			`INSERT INTO users (email, full_name, email_verified) VALUES ($1, 'Cuenta OTP', FALSE) RETURNING id::text`, email,
-		).Scan(&localID); err != nil {
-			t.Fatalf("insertar usuario no verificado: %v", err)
-		}
-		rejectedCallback(t, email, localID, "sub-callback-sinverificar-"+email, false)
-	})
-
 	t.Run("identidad legacy heredada se rechaza y no autentica", func(t *testing.T) {
 		email := uniqueGoogleEmail("callback-legacy")
 		cleanupUserByEmail(t, pool, email)
 		var localID string
 		if err := pool.QueryRow(ctx,
-			`INSERT INTO users (email, full_name, email_verified) VALUES ($1, 'Cuenta OTP', TRUE) RETURNING id::text`, email,
+			`INSERT INTO users (email, full_name, email_verified) VALUES ($1, 'Cuenta Existente', TRUE) RETURNING id::text`, email,
 		).Scan(&localID); err != nil {
 			t.Fatalf("insertar usuario local: %v", err)
 		}
@@ -674,7 +500,7 @@ func TestGoogleCallbackIntegrationCreatesLocalSession(t *testing.T) {
 		if _, err := pool.Exec(ctx,
 			`INSERT INTO user_identities (user_id, provider, provider_subject, email_at_link, link_origin)
 			 VALUES ($1::uuid, 'google', $2, $3, $4)`,
-			localID, subject, email, googleLinkOriginLegacyAutoLink,
+			localID, subject, email, LinkOriginLegacyAutoLink,
 		); err != nil {
 			t.Fatalf("insertar identidad legacy: %v", err)
 		}
@@ -686,22 +512,23 @@ func TestGoogleCallbackIntegrationCreatesLocalSession(t *testing.T) {
 		if rec.Code != http.StatusSeeOther {
 			t.Fatalf("status = %d, want 303", rec.Code)
 		}
-		if got := rec.Header().Get("Location"); got != "https://gateway.example/login?error=google_oauth_account_exists" {
-			t.Errorf("Location = %q", got)
+		if got := rec.Header().Get("Location"); got != "http://localhost:3000/login?error=google_oauth_failed" {
+			t.Errorf("Location = %q, want google_oauth_failed", got)
 		}
 		if hasSessionCookie(rec) {
 			t.Error("una identidad legacy no debe emitir auth_session")
 		}
 		assertTempCookiesCleared(t, rec)
-		var sessionsCount int
+		var sessionsCount, usersCount int
 		_ = pool.QueryRow(ctx, `SELECT count(*) FROM sessions WHERE user_id = $1::uuid`, localID).Scan(&sessionsCount)
-		if sessionsCount != 0 {
-			t.Errorf("una identidad legacy no debe crear sesión (count=%d)", sessionsCount)
+		_ = pool.QueryRow(ctx, `SELECT count(*) FROM users WHERE email = $1`, email).Scan(&usersCount)
+		if sessionsCount != 0 || usersCount != 1 {
+			t.Errorf("una identidad legacy no debe crear sesión ni cuenta: sessions=%d users=%d", sessionsCount, usersCount)
 		}
 		var identityCount int
 		var origin string
 		_ = pool.QueryRow(ctx, `SELECT count(*), min(link_origin) FROM user_identities WHERE user_id = $1::uuid`, localID).Scan(&identityCount, &origin)
-		if identityCount != 1 || origin != googleLinkOriginLegacyAutoLink {
+		if identityCount != 1 || origin != LinkOriginLegacyAutoLink {
 			t.Errorf("la identidad legacy no debe alterarse: count=%d origin=%q", identityCount, origin)
 		}
 	})
