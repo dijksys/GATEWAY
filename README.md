@@ -1,6 +1,12 @@
+<p align="center">
+  <img src="assets/gateway.png" alt="GATEWAY" width="360" />
+</p>
+
 # GATEWAY
 
 GATEWAY es una plantilla base de autenticación **passwordless** con dos métodos: códigos OTP de seis dígitos enviados por correo electrónico y autenticación con **Google mediante OpenID Connect (OAuth 2.0 Authorization Code + PKCE)**. No se almacenan contraseñas: en ambos casos GATEWAY emite su propia sesión local con cookie `HttpOnly` (`auth_session`). Incluye registro y login, opción «Recordarme en este dispositivo», protección con Cloudflare Turnstile, envío de correo con Resend y una pantalla protegida `/continue`. El frontend es una SPA en React y el backend es una API REST en Go; ambos se ejecutan con PostgreSQL dentro de Docker Compose.
+
+> **Uso de marca y recursos gráficos:** los logotipos, ilustraciones y demás recursos gráficos originales de GATEWAY están reservados y no están cubiertos por la licencia del código fuente. Consulta [ASSETS-LICENSE.md](ASSETS-LICENSE.md). Su reutilización requiere autorización expresa de su titular.
 
 ## 1. Arquitectura y servicios
 
