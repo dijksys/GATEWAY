@@ -257,8 +257,6 @@ export default function LoginPage() {
             />
           </div>
 
-          <GoogleAuthButton />
-
           <div>
             <TurnstileWidget
               action="login"
@@ -278,6 +276,8 @@ export default function LoginPage() {
               {loading ? null : <ArrowRight className="size-4" />}
             </button>
           </div>
+
+          <GoogleAuthButton />
 
           <p className="text-center text-sm text-zinc-500">
             ¿No tienes cuenta?{" "}

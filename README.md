@@ -104,8 +104,9 @@ Copia `.env.example` a `.env` y ajusta los valores. El archivo `.env` está igno
 | `POSTGRES_USER` | `gateway` | Usuario de PostgreSQL (creado al inicializar el volumen) |
 | `POSTGRES_PASSWORD` | `gateway` | Contraseña de PostgreSQL; valor solo para desarrollo |
 | `POSTGRES_DB` | `gateway` | Nombre de la base de datos |
+| `POSTGRES_PORT` | `5432` | Puerto opcional del host para conectar DBeaver; solo se usa con `docker-compose.dbeaver.yml`. No cambia el puerto interno `5432` ni `DATABASE_URL` |
 
-Con estas tres variables, Compose construye internamente `DATABASE_URL` para el backend: `postgres://USUARIO:CONTRASEÑA@db:5432/BASE?sslmode=disable`. No hace falta definir `DATABASE_URL` en `.env` para Docker.
+Con las variables `POSTGRES_USER`, `POSTGRES_PASSWORD` y `POSTGRES_DB`, Compose construye internamente `DATABASE_URL` para el backend: `postgres://USUARIO:CONTRASEÑA@db:5432/BASE?sslmode=disable`. No hace falta definir `DATABASE_URL` en `.env` para Docker. El Compose base mantiene PostgreSQL aislado de los puertos del host; el overlay opcional `docker-compose.dbeaver.yml` publica el puerto únicamente en `127.0.0.1` usando `POSTGRES_PORT`.
 
 ### Backend
 
@@ -154,13 +155,99 @@ Con el stack levantado:
 - **Frontend:** http://localhost:3000 (redirige a `/login` o `/continue` según la sesión).
 - **Health check de la API (directo):** http://localhost:8080/api/v1/health (el backend escucha en `127.0.0.1:8080` del host).
 - **Health check a través del proxy del frontend:** http://localhost:3000/api/v1/health.
-- **Base de datos:** PostgreSQL no publica puerto al host en el Compose actual. No podrás conectarte con una herramienta local a `localhost:5432` sin publicar antes el puerto en `docker-compose.yml`. Para usar `psql` dentro del contenedor:
+- **Base de datos:** el Compose base (`docker-compose.yml`) no publica el puerto de PostgreSQL al host. Para conectarte con una herramienta externa local usa el overlay opcional `docker-compose.dbeaver.yml` (ver abajo), que publica solo en loopback. Para usar `psql` dentro del contenedor sin overlay:
   ```bash
   docker compose exec db psql -U gateway -d gateway
   ```
   (ajusta usuario y base si cambiaste `POSTGRES_USER`/`POSTGRES_DB`).
 
 El frontend llama a `/api/v1` en el mismo origen (`http://localhost:3000`) y Vite redirige esas peticiones a `http://backend:8080` dentro de la red `auth_net`. Por eso las cookies de sesión funcionan sin configurar CORS entre puertos.
+
+### Conectar PostgreSQL desde DBeaver (desarrollo local)
+
+El archivo base `docker-compose.yml` mantiene PostgreSQL aislado de los puertos del host. Para inspeccionar o administrar la base local desde DBeaver sin modificar el Compose base ni la conexión interna del backend (`db:5432`), se incluye el overlay opcional `docker-compose.dbeaver.yml`:
+
+```yaml
+services:
+  db:
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+```
+
+El overlay solo añade una publicación del puerto del host enlazada explícitamente a `127.0.0.1`; no cambia la imagen, el volumen, el healthcheck, las credenciales, la red ni el puerto interno `5432` de PostgreSQL. El backend sigue usando `db:5432` dentro de `auth_net`.
+
+Iniciar GATEWAY con acceso para DBeaver desde la raíz del proyecto:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dbeaver.yml up -d --build
+docker compose -f docker-compose.yml -f docker-compose.dbeaver.yml ps
+docker compose -f docker-compose.yml -f docker-compose.dbeaver.yml port db 5432
+```
+
+La última orden debe mostrar un binding local como `127.0.0.1:5432` (o `127.0.0.1:${POSTGRES_PORT}` si cambiaste el puerto del host). Para revisar los logs de PostgreSQL:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dbeaver.yml logs -f db
+```
+
+Mientras uses el overlay, incluye ambos `-f` en los comandos Compose que consulten o administren ese stack (`ps`, `logs`, `up`, `down`). No ejecutes `down -v` como parte de esta tarea.
+
+Datos de conexión en DBeaver Community:
+
+1. Instala y abre DBeaver Community.
+2. Selecciona **New Database Connection**.
+3. Elige el driver **PostgreSQL**.
+4. Completa los campos:
+
+| Campo de DBeaver | Valor local predeterminado |
+| --- | --- |
+| Host | `127.0.0.1` |
+| Port | `5432` (o el valor de `POSTGRES_PORT` en `.env`) |
+| Database | `gateway` (o el valor de `POSTGRES_DB` en `.env`) |
+| Username | `gateway` (o el valor de `POSTGRES_USER` en `.env`) |
+| Password | El valor de `POSTGRES_PASSWORD` en tu `.env` |
+| SSL | Deshabilitado para esta conexión local de desarrollo |
+
+5. Pulsa **Test Connection**.
+6. Si DBeaver solicita descargar el driver PostgreSQL, permite la descarga del driver oficial desde DBeaver.
+7. Guarda la conexión con un nombre reconocible, por ejemplo `GATEWAY - Local Docker`.
+
+Puedes probar la conexión con una consulta simple:
+
+```sql
+SELECT current_database(), current_user, version();
+```
+
+La base visible debe ser la indicada por `POSTGRES_DB` (`gateway` en los valores de ejemplo). No escribas contraseñas privadas reales en el README, capturas, logs ni commits; consulta siempre tu `.env` local.
+
+Si el puerto `5432` ya está ocupado en tu equipo:
+
+1. Cambia en `.env`:
+   ```dotenv
+   POSTGRES_PORT=5433
+   ```
+2. Vuelve a aplicar la configuración Compose con el overlay:
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.dbeaver.yml up -d
+   ```
+3. En DBeaver usa `127.0.0.1` y el puerto `5433`, manteniendo el resto de credenciales.
+
+El puerto del host (`POSTGRES_PORT`) puede cambiar sin tocar el puerto interno de PostgreSQL, que siempre sigue siendo `5432` dentro del contenedor. No modifiques `DATABASE_URL` ni el destino `db:5432` del backend por este motivo.
+
+Para volver al arranque normal sin publicar el puerto de PostgreSQL:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dbeaver.yml down
+docker compose up -d --build
+```
+
+Seguridad y límites de uso:
+
+- El acceso directo a PostgreSQL es una comodidad de desarrollo local, no una interfaz pública.
+- El binding del overlay es exclusivamente `127.0.0.1`; no uses `5432:5432`, `0.0.0.0` ni publiques el puerto en producción.
+- No abras el puerto `5432`/`5433` en el router, firewall o Cloudflare Tunnel.
+- `POSTGRES_USER` es el usuario administrativo inicializado por la imagen de PostgreSQL, por lo que la credencial de DBeaver tiene privilegios elevados en esta base local; trátala como secreta y no la reutilices en producción.
+- En producción, usa acceso administrativo privado mediante VPN, túnel SSH o la herramienta de administración de la infraestructura, con TLS y credenciales de privilegio mínimo; no uses este overlay local.
 
 ## 6. Cómo obtener el OTP en desarrollo local
 
@@ -441,6 +528,8 @@ docker compose ps                    # estado de los servicios
 docker compose up -d --build frontend  # reconstruir solo el frontend (p. ej. tras cambiar VITE_TURNSTILE_SITE_KEY)
 docker compose up -d --build backend   # reconstruir solo el backend (p. ej. tras cambiar RESEND_API_KEY)
 docker compose config                # validar la configuración de Compose
+docker compose -f docker-compose.yml -f docker-compose.dbeaver.yml up -d  # levantar con puerto local para DBeaver
+docker compose -f docker-compose.yml -f docker-compose.dbeaver.yml port db 5432  # comprobar binding 127.0.0.1
 ```
 
 > **Advertencia:** `make reset` ejecuta `docker compose down -v`, que borra el volumen persistente de PostgreSQL y, con él, todos los usuarios, sesiones y códigos OTP guardados. No lo uses como primer paso para resolver un error.
@@ -466,7 +555,7 @@ go test ./...
 go run ./cmd/api
 ```
 
-`DATABASE_URL` es obligatoria para que el backend conecte con PostgreSQL. El Compose actual no publica el puerto `5432` de la base de datos al host: para ejecutar `go run ./cmd/api` necesitas una PostgreSQL 17 local (o publicar el puerto / crear una configuración de desarrollo adicional). El backend aplica las migraciones automáticamente al arrancar.
+`DATABASE_URL` es obligatoria para que el backend conecte con PostgreSQL. El Compose base no publica el puerto `5432` de la base de datos al host; el overlay opcional `docker-compose.dbeaver.yml` publica solo `127.0.0.1:${POSTGRES_PORT:-5432}:5432` para DBeaver (ver «Conectar PostgreSQL desde DBeaver»). Para ejecutar `go run ./cmd/api` sin contenedores necesitas una PostgreSQL 17 local accesible. El backend aplica las migraciones automáticamente al arrancar.
 
 ### Frontend con Node.js
 
@@ -532,7 +621,10 @@ docker compose config
 | La cookie de sesión no se guarda en local | `COOKIE_SECURE=true` con acceso por HTTP, o `APP_ENV=production` con configuración local | Usa `APP_ENV=development`, `FRONTEND_ORIGIN=http://localhost:3000` y `COOKIE_SECURE=false` en local; recrea el backend. En producción sirve la app por HTTPS con `COOKIE_SECURE=true` |
 | Tras completar Google el navegador termina en `a-415.win` (o en otro dominio) | `FRONTEND_ORIGIN` en `.env` o en el contenedor apunta a `https://a-415.win`; el navegador vuelve allí, pero la cookie `auth_session` es host-only de `localhost` y no se envía | Para pruebas locales pon `FRONTEND_ORIGIN=http://localhost:3000`, `GOOGLE_REDIRECT_URL=http://localhost:3000/api/v1/auth/google/callback`, `APP_ENV=development`, `COOKIE_SECURE=false` y recrea el backend (`docker compose up -d --force-recreate backend`). Comprueba el entorno efectivo con el comando de diagnóstico. `ALLOWED_HOSTS` no causa esta redirección |
 | El backend no arranca por configuración de `FRONTEND_ORIGIN` o cookies | `FRONTEND_ORIGIN` con ruta, query, fragmento, credenciales o esquema inválido; en producción HTTPS es obligatorio; o `COOKIE_SECURE=false` con `APP_ENV=production` | Usa solo un origen (`http://localhost:3000` en local), `COOKIE_SECURE=false` en desarrollo HTTP y `APP_ENV=production` + HTTPS + `COOKIE_SECURE=true` en producción. Revisa `docker compose logs backend` |
-| No puedo conectarme a `localhost:5432` | El servicio `db` no publica puertos al host | Usa `docker compose exec db psql -U gateway -d gateway` o publica el puerto en `docker-compose.yml` para desarrollo |
+| DBeaver: `Test Connection` falla o `Connection refused` en `127.0.0.1:5432` | El stack se levantó sin el overlay de DBeaver, el puerto del host está ocupado o la base aún no está healthy | Comprueba que usas `docker compose -f docker-compose.yml -f docker-compose.dbeaver.yml up -d --build`; revisa `docker compose -f docker-compose.yml -f docker-compose.dbeaver.yml ps` y `docker compose -f docker-compose.yml -f docker-compose.dbeaver.yml logs db`; verifica el binding con `docker compose -f docker-compose.yml -f docker-compose.dbeaver.yml port db 5432` y que DBeaver use `127.0.0.1`, no `localhost` ni otro host |
+| No puedo conectarme a `localhost:5432` sin overlay | El Compose base no publica PostgreSQL al host; solo el overlay lo publica en loopback | Usa `docker compose exec db psql -U gateway -d gateway` o levanta con `docker-compose.dbeaver.yml` y conecta a `127.0.0.1:${POSTGRES_PORT}`. No edites `docker-compose.yml` para exponerlo en `0.0.0.0` |
+| El puerto `5432` está ocupado para DBeaver | Otro proceso local usa el puerto 5432 | Cambia `POSTGRES_PORT=5433` en `.env`, aplica `docker compose -f docker-compose.yml -f docker-compose.dbeaver.yml up -d` y usa el puerto 5433 en DBeaver. El puerto interno de PostgreSQL y `DATABASE_URL` siguen en `5432`/`db:5432` |
+| DBeaver no autentica o no ve la base `gateway` | Credenciales, base o puerto del host distintos a los de `.env`, o SSL activado en local | Usa usuario/base de `POSTGRES_USER`/`POSTGRES_DB`, la contraseña de `POSTGRES_PASSWORD` en `.env`, SSL deshabilitado y el puerto de `POSTGRES_PORT`. Comprueba `ps` y los logs de `db` con ambos archivos `-f` |
 | `make: command not found` | `make` no está instalado | Ejecuta los comandos `docker compose` equivalentes de la tabla de comandos habituales |
 | Los tests del backend fallan al ejecutarlos con `docker compose exec backend go test` | La imagen runtime no incluye Go | Ejecuta `go test ./...` con Go 1.25 nativo o con el contenedor `golang:1.25-alpine` mostrado arriba |
 | Google devuelve `redirect_uri_mismatch` | La URI de redireccionamiento de Google Cloud no coincide carácter por carácter con `GOOGLE_REDIRECT_URL` | Copia exactamente `http://localhost:3000/api/v1/auth/google/callback` (o la URL HTTPS real) en Google Cloud y en `GOOGLE_REDIRECT_URL`; revisa esquema, puerto, ruta y ausencia de barra final |

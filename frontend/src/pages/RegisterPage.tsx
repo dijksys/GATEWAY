@@ -265,8 +265,6 @@ export default function RegisterPage() {
             />
           </div>
 
-          <GoogleAuthButton />
-
           <div>
             <TurnstileWidget
               action="register"
@@ -291,6 +289,8 @@ export default function RegisterPage() {
               Continuar
             </button>
           </div>
+
+          <GoogleAuthButton />
 
           <p className="text-center text-sm text-zinc-500">
             ¿Ya tienes cuenta?{" "}
