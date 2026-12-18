@@ -15,7 +15,7 @@ func newTestHandler(cookieSecure bool) *Handler {
 		CookieSecure:       cookieSecure,
 		SessionTTL:         12 * time.Hour,
 		RememberSessionTTL: 30 * 24 * time.Hour,
-	})
+	}, nil)
 }
 
 func TestSetSessionCookieRememberMe(t *testing.T) {

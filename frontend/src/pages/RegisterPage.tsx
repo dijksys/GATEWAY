@@ -9,6 +9,7 @@ import {
   labelClass,
   primaryButtonClass,
 } from "../components/AuthLayout";
+import { GoogleAuthButton } from "../components/GoogleAuthButton";
 import { OtpInput } from "../components/OtpInput";
 import type { OtpStatus } from "../components/OtpInput";
 import { TurnstileWidget } from "../components/TurnstileWidget";
@@ -263,6 +264,8 @@ export default function RegisterPage() {
               required
             />
           </div>
+
+          <GoogleAuthButton />
 
           <div>
             <TurnstileWidget

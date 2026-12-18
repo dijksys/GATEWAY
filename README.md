@@ -1,6 +1,6 @@
 # GATEWAY
 
-GATEWAY es una plantilla base de autenticación **passwordless** mediante códigos OTP de seis dígitos enviados por correo electrónico. Incluye registro y login con verificación de correo, sesiones con cookie `HttpOnly`, opción «Recordarme en este dispositivo», protección con Cloudflare Turnstile y envío de correo con Resend. El frontend es una SPA en React y el backend es una API REST en Go; ambos se ejecutan con PostgreSQL dentro de Docker Compose.
+GATEWAY es una plantilla base de autenticación **passwordless** con dos métodos: códigos OTP de seis dígitos enviados por correo electrónico y autenticación con **Google mediante OpenID Connect (OAuth 2.0 Authorization Code + PKCE)**. No se almacenan contraseñas: en ambos casos GATEWAY emite su propia sesión local con cookie `HttpOnly` (`auth_session`). Incluye registro y login, opción «Recordarme en este dispositivo», protección con Cloudflare Turnstile, envío de correo con Resend y una pantalla protegida `/continue`. El frontend es una SPA en React y el backend es una API REST en Go; ambos se ejecutan con PostgreSQL dentro de Docker Compose.
 
 ## 1. Arquitectura y servicios
 
@@ -14,7 +14,8 @@ frontend (React + Vite + TypeScript + Tailwind + Lucide)
 backend (API Go, /api/v1)
    ├──► db (PostgreSQL 17)
    ├──► Resend (https://api.resend.com/emails)
-   └──► Cloudflare Turnstile (https://challenges.cloudflare.com/turnstile/v0/siteverify)
+   ├──► Cloudflare Turnstile (https://challenges.cloudflare.com/turnstile/v0/siteverify)
+   └──► Google OIDC (https://accounts.google.com, https://oauth2.googleapis.com/token)
 ```
 
 - **frontend**: React 19, Vite 6, TypeScript, Tailwind CSS 4 y Lucide. Se construye con Node 22 y se sirve con `vite preview` en el puerto `3000` del contenedor. El navegador consume la API mediante rutas relativas `/api/v1`; Vite las reenvía al servicio interno `backend:8080` (con `xfwd` para propagar la IP real). No se publica HTML desde el backend.
@@ -22,6 +23,7 @@ backend (API Go, /api/v1)
 - **db**: PostgreSQL 17 Alpine con el volumen persistente `postgres_data`. No publica ningún puerto al host en el Compose actual; solo es accesible desde la red interna `auth_net`.
 - **Resend**: proveedor de correo. Con `RESEND_API_KEY=dev_mock` (o vacía) se usa un emisor simulado que escribe el OTP en los logs del backend; con una clave real se envía el correo HTML (con alternativa en texto plano) por la API de Resend.
 - **Cloudflare Turnstile**: protege las solicitudes de OTP y la verificación del código. El frontend obtiene el token con el widget y el backend lo valida contra `siteverify`, comprobando también la acción (`login`/`register` y `login_verify`/`register_verify`).
+- **Google OIDC** (opcional): flujo OAuth 2.0 Authorization Code con PKCE, `state` y `nonce` gestionados por el backend en cookies `HttpOnly` temporales. El backend intercambia el código, verifica criptográficamente el ID token con `go-oidc` y crea su propia sesión `auth_session`; el frontend nunca recibe tokens de Google. Está deshabilitado por defecto (`GOOGLE_OAUTH_ENABLED=false`) y no afecta al flujo OTP.
 
 Endpoints principales bajo `/api/v1`:
 
@@ -32,8 +34,11 @@ Endpoints principales bajo `/api/v1`:
 | POST | `/api/v1/auth/register/verify-otp` | Verifica OTP, crea el usuario y la sesión |
 | POST | `/api/v1/auth/login/request-otp` | Solicita OTP para inicio de sesión (`email`, `turnstile_token`) |
 | POST | `/api/v1/auth/login/verify-otp` | Verifica OTP y crea la sesión |
+| GET | `/api/v1/auth/providers` | Indica qué proveedores alternativos están configurados (`{ "google": true|false }`) sin revelar secretos |
+| GET | `/api/v1/auth/google/start` | Inicia el flujo OAuth/OIDC con Google (genera state, nonce y PKCE y redirige a Google) |
+| GET | `/api/v1/auth/google/callback` | Callback de Google: valida identidad, vincula/crea el usuario local, crea la sesión y redirige a `/continue` |
 | GET | `/api/v1/auth/me` | Devuelve el usuario autenticado (requiere cookie `auth_session`) |
-| POST | `/api/v1/auth/logout` | Revoca la sesión en la base de datos y borra la cookie |
+| POST | `/api/v1/auth/logout` | Revoca la sesión en la base de datos y borra la cookie (igual para OTP y Google) |
 
 Las rutas del frontend son `/login`, `/register` y `/continue` (ruta protegida tras autenticarse).
 
@@ -109,6 +114,10 @@ Con estas tres variables, Compose construye internamente `DATABASE_URL` para el 
 | `OTP_SECRET` | `change-me-with-openssl-rand-hex-32` | Secreto (pepper) para el HMAC-SHA256 de los OTP. El valor de ejemplo es un placeholder; cámbialo por uno aleatorio |
 | `TURNSTILE_SECRET_KEY` | `1x0000000000000000000000000000000AA` | Secret key de Cloudflare Turnstile. El valor de ejemplo es la clave oficial de prueba (solo desarrollo) |
 | `TURNSTILE_ENABLED` | `true` | Activa la validación Turnstile. `false` solo omite la validación en entornos distintos de `production` (en producción se ignora y se mantiene activa) |
+| `GOOGLE_OAUTH_ENABLED` | `false` | Activa (`true`) o desactiva (`false`) el acceso con Google. En `false` no se exigen credenciales de Google y el flujo OTP sigue funcionando igual |
+| `GOOGLE_CLIENT_ID` | vacío | Client ID del cliente OAuth de tipo «Aplicación web» de Google Cloud. Obligatorio si `GOOGLE_OAUTH_ENABLED=true` |
+| `GOOGLE_CLIENT_SECRET` | vacío | Client Secret del cliente OAuth. Solo vive en el backend; nunca se expone al frontend ni en respuestas HTTP. Obligatorio si `GOOGLE_OAUTH_ENABLED=true` |
+| `GOOGLE_REDIRECT_URL` | `http://localhost:3000/api/v1/auth/google/callback` | URL pública del callback (la que ve el navegador y coincide con Google Cloud; no es `backend:8080`). Obligatoria si `GOOGLE_OAUTH_ENABLED=true` |
 
 ### Frontend
 
@@ -127,6 +136,7 @@ Notas importantes:
 - **`OTP_SECRET`** es un secreto usado para el HMAC de los OTP. El valor de `.env.example` es un placeholder; genera uno aleatorio con `openssl rand -hex 32`.
 - **`VITE_TURNSTILE_SITE_KEY`** se incrusta en el bundle durante la construcción de la imagen frontend. Al cambiarlo, reconstruye el frontend con `docker compose up -d --build frontend`.
 - **`ALLOWED_HOSTS`** debe incluir los hosts usados para acceder al frontend; si no, Vite responde con error de host no permitido.
+- **Google OAuth** está deshabilitado por defecto. Con `GOOGLE_OAUTH_ENABLED=false` no hace falta configurar las variables `GOOGLE_*` y el método OTP sigue funcionando normalmente. Al pasar a `true`, el backend valida al arrancar que `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` y `GOOGLE_REDIRECT_URL` estén presentes y sean válidos; si faltan, la API no arranca y muestra un error claro. En `.env` solo se guarda el secreto en el backend; no hay variables `VITE_GOOGLE_*` ni carga de Google Identity Services en el navegador.
 - Los valores de ejemplo de PostgreSQL, Resend, Turnstile y `OTP_SECRET` son de desarrollo. No los uses en producción.
 
 ## 5. Ejecución y acceso local
@@ -201,7 +211,80 @@ El backend valida `success` y la acción (`action`) devuelta por Cloudflare: `lo
 
 Nota sobre desarrollo local: con las claves oficiales de prueba, `siteverify` responde `success: true` pero no devuelve el campo `action`, por lo que la validación estricta de acción del backend rechazará el token. Para probar el flujo completo en local usa las claves reales de tu widget o, solo en desarrollo (`APP_ENV` distinto de `production`), pon `TURNSTILE_ENABLED=false` para omitir la verificación. En producción `TURNSTILE_ENABLED=false` se ignora.
 
-## 9. Comandos habituales
+## 9. Autenticación con Google (OIDC)
+
+GATEWAY ofrece dos métodos que conviven y comparten la misma sesión local (`auth_session`):
+
+- **Passwordless por correo (OTP):** el usuario introduce su correo, recibe un código de seis dígitos por Resend (o lo lee en los logs con `dev_mock`) y lo verifica. No hay contraseña.
+- **Google (OpenID Connect):** el usuario pulsa «Continuar con Google», autoriza en Google y vuelve a GATEWAY. El backend verifica el ID token de Google y emite su propia sesión; **no se almacena ninguna contraseña** y GATEWAY no usa la sesión de Google como sesión de la aplicación. El cierre de sesión (`/api/v1/auth/logout`) solo revoca la sesión local de GATEWAY, no la de Google.
+
+### Flujo
+
+1. En `/login` y en el paso inicial de `/register`, el frontend consulta `GET /api/v1/auth/providers`. Si `{ "google": true }`, muestra el separador «o» y el botón «Continuar con Google» (enlace de página completa a `GET /api/v1/auth/google/start`). Si Google está deshabilitado, no muestra ningún botón.
+2. `GET /api/v1/auth/google/start` genera `state` y `nonce` con `crypto/rand` y un `code_verifier` PKCE con `golang.org/x/oauth2` (`S256`). Guarda los tres valores en cookies temporales propias de GATEWAY (`gw_google_state`, `gw_google_nonce`, `gw_google_pkce`), `HttpOnly`, `SameSite=Lax`, `Path=/api/v1/auth/google/callback`, `Secure` según `COOKIE_SECURE` y 10 minutos de vida, y redirige a Google con los scopes mínimos `openid email profile`.
+3. Google devuelve al callback configurado en `GOOGLE_REDIRECT_URL`. El backend exige que las tres cookies y el parámetro `state` estén presentes, compara `state` en tiempo constante y borra siempre las cookies temporales (éxito, cancelación o error).
+4. El backend intercambia el `code` incluyendo el `code_verifier` (PKCE) y verifica criptográficamente el ID token con `github.com/coreos/go-oidc/v3/oidc` (firma, emisor, audiencia = `GOOGLE_CLIENT_ID`, expiración). Además comprueba `nonce`, que `sub` exista, que el email sea válido y que `email_verified` sea `true`. No se usan tokens de Google como sesión ni se guardan access/refresh tokens.
+5. Resolución transaccional del usuario local (migración `002_google_oauth.sql`, tabla `user_identities`):
+   - Si ya existe la identidad `(provider='google', provider_subject=sub)`, se autentica su usuario local.
+   - Si no existe y hay un usuario local con el mismo email normalizado y `email_verified=true`, se vincula la identidad a ese usuario sin duplicarlo y **sin sobrescribir su nombre ni su email**.
+   - Si el usuario local existe pero `email_verified=false`, no se vincula: se rechaza con `google_oauth_email_unverified`.
+   - Si no existe usuario, se crea con el email verificado de Google, `email_verified=true` y el nombre del perfil normalizado (o `Usuario de Google` si no es utilizable); la identidad se crea en la misma transacción.
+   - Restricciones `UNIQUE(provider, provider_subject)` y `UNIQUE(provider, user_id)` más reintentos ante conflictos evitan duplicados en callbacks concurrentes.
+6. Se crea una sesión propia de GATEWAY con el mismo mecanismo que OTP (`sessions` guarda solo el hash del token) y se emite la cookie `auth_session` `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` según configuración, como cookie de sesión volátil (sin `Max-Age`/`Expires`, equivalente a `remember_me=false`, porque el botón de Google está antes del checkbox «Recordarme»).
+7. El backend responde con `303 See Other` a `FRONTEND_ORIGIN/continue`. El frontend recarga, `AuthContext` consulta `GET /api/v1/auth/me` y `ContinuePage` muestra el nombre y correo del usuario local. «Cerrar sesión» llama a `/api/v1/auth/logout` y revoca la sesión local.
+8. Errores: el backend redirige a `FRONTEND_ORIGIN/login?error=<código>` con códigos estables (`google_oauth_cancelled`, `google_oauth_failed`, `google_oauth_not_configured`, `google_oauth_email_unverified`). El frontend solo traduce códigos de una lista blanca a mensajes en español, limpia el parámetro `error` de la URL y nunca muestra `error_description` ni detalles internos. No se acepta `return_to` ni ninguna URL de retorno arbitraria.
+
+### Configurar Google Cloud (Google Auth Platform)
+
+1. Selecciona el proyecto correcto en Google Cloud.
+2. Completa **Branding / información visible de la aplicación** (nombre GATEWAY, email de soporte y datos requeridos).
+3. Configura **Audience** según el público: para usuarios externos, añade las cuentas de prueba mientras la app siga en modo de pruebas; para uso interno de Google Workspace, usa audiencia interna solo si corresponde al dominio de la organización.
+4. Crea un **OAuth Client ID** de tipo **Web application**.
+5. Añade estos valores exactos para desarrollo local:
+   - **Orígenes autorizados de JavaScript:** `http://localhost:3000` (solo esquema + host + puerto, sin ruta).
+   - **URI de redireccionamiento autorizados:** `http://localhost:3000/api/v1/auth/google/callback` (debe coincidir carácter por carácter).
+6. Copia el **Client ID** y el **Client Secret** al `.env` local (nunca los subas a Git) y activa Google:
+   ```dotenv
+   GOOGLE_OAUTH_ENABLED=true
+   GOOGLE_CLIENT_ID=EL_ID_DE_CLIENTE_DE_GOOGLE
+   GOOGLE_CLIENT_SECRET=EL_SECRETO_DEL_CLIENTE_DE_GOOGLE
+   GOOGLE_REDIRECT_URL=http://localhost:3000/api/v1/auth/google/callback
+   ```
+7. Antes de desplegar, añade también los orígenes y callbacks HTTPS de producción (ver más abajo).
+8. Completa la publicación/verificación que Google solicite antes de permitir usuarios fuera del grupo de pruebas, según el tipo de audiencia y la configuración final. El proyecto no queda verificado ni publicado en Google por el mero hecho de configurar las variables.
+
+> **Importante sobre el callback:** aunque el handler vive en el backend Go, la URL externa usa `http://localhost:3000/api/v1/auth/google/callback` porque Vite reenvía `/api/v1` al servicio `backend:8080` tanto en `server` como en `preview`. No cambies a `localhost:8080` salvo que actualices también Google Cloud y `GOOGLE_REDIRECT_URL`.
+
+### Habilitar, deshabilitar y recrear el backend
+
+- Con `GOOGLE_OAUTH_ENABLED=false` (valor por defecto en `.env.example`), GATEWAY no exige credenciales de Google, `/api/v1/auth/providers` devuelve `{ "google": false }`, el botón no se muestra y el flujo OTP funciona igual.
+- Con `GOOGLE_OAUTH_ENABLED=true`, el backend valida al arrancar `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` y `GOOGLE_REDIRECT_URL`; si faltan o la URL no es válida, la API no arranca y registra un error claro.
+- Tras cambiar estas variables en `.env`, recrea el contenedor backend (no hace falta reconstruir la imagen si solo cambian valores de entorno; sí si cambió el código):
+  ```bash
+  docker compose up -d --force-recreate backend
+  # o, si además cambió el código:
+  docker compose up -d --build backend
+  ```
+- Habilitar o deshabilitar Google no requiere reconstruir el frontend: el botón depende de `/api/v1/auth/providers`.
+
+### Producción con HTTPS (ejemplo orientativo `a-415.win`)
+
+Si el host público real es `a-415.win` con HTTPS y el proxy inverso entrega `/api/v1/auth/google/callback` al backend, los valores equivalentes son (usa el host real si es otro):
+
+- **Origen JavaScript:** `https://a-415.win`
+- **URI de redireccionamiento:** `https://a-415.win/api/v1/auth/google/callback`
+- Variables:
+  ```dotenv
+  APP_ENV=production
+  COOKIE_SECURE=true
+  FRONTEND_ORIGIN=https://a-415.win
+  GOOGLE_OAUTH_ENABLED=true
+  GOOGLE_REDIRECT_URL=https://a-415.win/api/v1/auth/google/callback
+  ```
+
+Registra las URIs de producción en Google Cloud como URIs autorizadas adicionales; no elimines la de desarrollo si sigues probando en local. `GOOGLE_REDIRECT_URL` debe ser siempre la URL pública que ve el navegador, nunca `backend:8080`.
+
+## 10. Comandos habituales
 
 | Comando | Equivalente Docker | Descripción |
 | --- | --- | --- |
@@ -221,7 +304,7 @@ docker compose config                # validar la configuración de Compose
 
 > **Advertencia:** `make reset` ejecuta `docker compose down -v`, que borra el volumen persistente de PostgreSQL y, con él, todos los usuarios, sesiones y códigos OTP guardados. No lo uses como primer paso para resolver un error.
 
-## 10. Desarrollo local sin contenedores (alternativa)
+## 11. Desarrollo local sin contenedores (alternativa)
 
 La ruta principal es Docker Compose. Esta sección es solo una alternativa para desarrollar el backend o el frontend por separado.
 
@@ -260,7 +343,7 @@ BACKEND_PROXY_TARGET=http://localhost:8080 npm run dev
 - Para el widget real, exporta `VITE_TURNSTILE_SITE_KEY` en el entorno antes de `npm run dev` o crea un archivo de entorno de Vite en `frontend/` (no versionado).
 - El frontend consume `/api/v1`; en desarrollo nativo el proxy de Vite reenvía al backend indicado por `BACKEND_PROXY_TARGET`.
 
-## 11. Pruebas y solución de problemas
+## 12. Pruebas y solución de problemas
 
 ### Pruebas
 
@@ -308,8 +391,16 @@ docker compose config
 | No puedo conectarme a `localhost:5432` | El servicio `db` no publica puertos al host | Usa `docker compose exec db psql -U gateway -d gateway` o publica el puerto en `docker-compose.yml` para desarrollo |
 | `make: command not found` | `make` no está instalado | Ejecuta los comandos `docker compose` equivalentes de la tabla de comandos habituales |
 | Los tests del backend fallan al ejecutarlos con `docker compose exec backend go test` | La imagen runtime no incluye Go | Ejecuta `go test ./...` con Go 1.25 nativo o con el contenedor `golang:1.25-alpine` mostrado arriba |
+| Google devuelve `redirect_uri_mismatch` | La URI de redireccionamiento de Google Cloud no coincide carácter por carácter con `GOOGLE_REDIRECT_URL` | Copia exactamente `http://localhost:3000/api/v1/auth/google/callback` (o la URL HTTPS real) en Google Cloud y en `GOOGLE_REDIRECT_URL`; revisa esquema, puerto, ruta y ausencia de barra final |
+| Google devuelve `invalid_client` | Client ID/Secret incorrectos, cliente de otro proyecto o tipo de cliente distinto de «Aplicación web» | Revisa `GOOGLE_CLIENT_ID` y `GOOGLE_CLIENT_SECRET` en `.env`, que el cliente sea Web application y que el backend se haya recreado tras cambiarlos |
+| Google rechaza el acceso de un usuario (`access_blocked` / cuenta no autorizada) | La app está en modo pruebas y la cuenta no está en Test users, o la audiencia no incluye al usuario | Añade la cuenta en Audience → Test users mientras esté en pruebas o publica/verifica la app según corresponda |
+| El callback de Google no llega a Go (404 o lo atiende el frontend) | El proxy no entrega `/api/v1/auth/google/callback` al backend o `GOOGLE_REDIRECT_URL` apunta a un host/ruta incorrectos | Comprueba que Vite (o el proxy inverso) reenvía `/api/v1` a `backend:8080`; usa la URL pública con `/api/v1/auth/google/callback` y no una ruta de React |
+| Las cookies no persisten tras el callback o hay `state` inválido | `COOKIE_SECURE=true` sobre HTTP, dominio distinto entre inicio y callback, cookies bloqueadas o más de 10 minutos entre inicio y callback | En local usa `COOKIE_SECURE=false` y `http://localhost:3000`; en producción usa HTTPS con `COOKIE_SECURE=true`. No mezcles `localhost` y otro host entre `/start` y el callback; repite el flujo desde el botón |
+| `google_oauth_email_unverified` al entrar con Google | Existe un usuario local con ese correo pero `email_verified=false` | GATEWAY no vincula automáticamente cuentas sin verificar. Completa el registro con el código OTP o usa otro método/correo |
+| El acceso con Google no aparece o `/api/v1/auth/providers` devuelve `google: false` | `GOOGLE_OAUTH_ENABLED=false` o faltan credenciales en el backend | Configura las cuatro variables `GOOGLE_*` en `.env` y recrea el backend (`docker compose up -d --force-recreate backend`). El flujo OTP funciona aunque Google esté desactivado |
+| El backend no arranca tras activar Google | `GOOGLE_OAUTH_ENABLED=true` con `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` o `GOOGLE_REDIRECT_URL` ausentes o URL inválida | Completa las tres variables; la URL de callback debe ser absoluta `http`/`https` y sin fragmento. Revisa `docker compose logs backend` |
 
-## 12. Seguridad de producción
+## 13. Seguridad de producción
 
 Antes de exponer GATEWAY en producción:
 
@@ -319,7 +410,8 @@ Antes de exponer GATEWAY en producción:
 - Usa **claves reales de Turnstile y Resend**; no uses las claves de prueba ni `TURNSTILE_ENABLED=false` en producción.
 - Configura **`RESEND_FROM_EMAIL`** con una dirección de un dominio verificado en Resend; `onboarding@resend.dev` es solo para desarrollo.
 - No uses **`RESEND_API_KEY=dev_mock`** en producción: escribe los OTP en los logs del backend.
-- **No versiones `.env` ni publiques claves privadas** (`RESEND_API_KEY`, `TURNSTILE_SECRET_KEY`, `OTP_SECRET`, contraseñas). El repositorio incluye `.gitignore` para `.env`, pero verifica siempre `git status` antes de hacer commit.
+- **No versiones `.env` ni publiques claves privadas** (`RESEND_API_KEY`, `TURNSTILE_SECRET_KEY`, `OTP_SECRET`, `GOOGLE_CLIENT_SECRET`, contraseñas). El repositorio incluye `.gitignore` para `.env`, pero verifica siempre `git status` antes de hacer commit.
 - Publica el frontend detrás de un **proxy inverso con HTTPS** (Caddy, Nginx, Traefik o similar): el contenedor `frontend` sirve HTTP en el puerto `3000` y la cookie `Secure` requiere HTTPS. Añade tu dominio a `ALLOWED_HOSTS`.
+- Para Google OAuth en producción: **HTTPS obligatorio**, `COOKIE_SECURE=true`, `GOOGLE_OAUTH_ENABLED=true`, secretos solo en `.env` del backend (nunca en el frontend, logs ni Git), `GOOGLE_REDIRECT_URL` idéntica a la URI autorizada en Google Cloud y scopes mínimos `openid email profile`. El backend no registra authorization codes, ID tokens, access/refresh tokens, `state`, `nonce` ni PKCE verifier; no añadas logs que los expongan. GATEWAY no guarda tokens de Google: solo verifica la identidad y emite su propia cookie `auth_session`.
 - El puerto del backend está enlazado a `127.0.0.1` por defecto; no lo expongas públicamente sin TLS y las protecciones adecuadas.
 - Ajusta el límite de intentos, el cooldown y la expiración del OTP según tus requisitos de seguridad si modificas la configuración del backend.

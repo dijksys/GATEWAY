@@ -16,12 +16,13 @@ import (
 )
 
 type Handler struct {
-	svc *Service
-	cfg config.Config
+	svc    *Service
+	cfg    config.Config
+	google GoogleOAuthProvider
 }
 
-func NewHandler(svc *Service, cfg config.Config) *Handler {
-	return &Handler{svc: svc, cfg: cfg}
+func NewHandler(svc *Service, cfg config.Config, google GoogleOAuthProvider) *Handler {
+	return &Handler{svc: svc, cfg: cfg, google: google}
 }
 
 func (h *Handler) RequestRegisterOTP(w http.ResponseWriter, r *http.Request) {

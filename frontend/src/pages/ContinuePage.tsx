@@ -24,7 +24,7 @@ export default function ContinuePage() {
 
   return (
     <AuthLayout
-      title="Desde aqui puedes seguir construyendo"
+      title="Desde aquí puedes seguir construyendo"
       subtitle="Tu identidad está verificada y tu sesión está activa."
     >
       <div className="rounded-2xl border border-zinc-200/80 bg-zinc-50 px-4 py-3.5">

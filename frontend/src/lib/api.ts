@@ -21,6 +21,28 @@ export interface MessageResponse {
   message: string;
 }
 
+export interface AuthProviders {
+  google: boolean;
+}
+
+/** Inicio del flujo OAuth server-side: navegación de página completa, no fetch. */
+export const GOOGLE_AUTH_START_URL = "/api/v1/auth/google/start";
+
+const OAUTH_ERROR_MESSAGES: Record<string, string> = {
+  google_oauth_cancelled:
+    "Se canceló el acceso con Google. Puedes intentarlo de nuevo o usar un código por correo.",
+  google_oauth_failed: "No se pudo completar el acceso con Google. Inténtalo de nuevo.",
+  google_oauth_not_configured: "El acceso con Google no está disponible en este momento.",
+  google_oauth_email_unverified:
+    "Ya existe una cuenta con este correo pendiente de verificación. Completa el registro con el código OTP.",
+};
+
+/** Devuelve el mensaje en español solo para códigos OAuth de la lista blanca. */
+export function googleAuthErrorMessage(code: string | null): string | null {
+  if (!code) return null;
+  return OAUTH_ERROR_MESSAGES[code] ?? null;
+}
+
 interface ErrorBody {
   code: string;
   message: string;
@@ -117,6 +139,9 @@ export const api = {
       remember_me: Boolean(input.remember_me),
       turnstile_token: input.turnstile_token,
     });
+  },
+  providers() {
+    return request<AuthProviders>("/auth/providers");
   },
   me() {
     return request<AuthResponse>("/auth/me");

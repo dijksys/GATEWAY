@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"gateway/internal/config"
@@ -119,6 +120,31 @@ func (s *Service) VerifyLogin(ctx context.Context, in LoginVerifyInput, userAgen
 	}
 
 	s.logger.Info("user logged in", "user_id", user.ID, "email", user.Email)
+	return user, token, nil
+}
+
+// LoginWithGoogle resuelve o crea el usuario local a partir de una identidad de Google
+// ya verificada y emite una sesión propia de GATEWAY con cookie de sesión (remember_me=false).
+func (s *Service) LoginWithGoogle(ctx context.Context, identity GoogleIdentity, userAgent string) (users.User, string, error) {
+	if strings.TrimSpace(identity.Subject) == "" || !identity.EmailVerified {
+		return users.User{}, "", ErrGoogleInvalidIdentity
+	}
+	email := users.NormalizeEmail(identity.Email)
+	if !users.IsValidEmail(email) {
+		return users.User{}, "", ErrGoogleInvalidIdentity
+	}
+
+	user, err := s.repo.ResolveGoogleUser(ctx, identity.Subject, email, googleFullName(identity.Name))
+	if err != nil {
+		return users.User{}, "", err
+	}
+
+	token, err := s.createSession(ctx, user.ID, false, userAgent)
+	if err != nil {
+		return users.User{}, "", err
+	}
+
+	s.logger.Info("user logged in with google", "user_id", user.ID)
 	return user, token, nil
 }
 

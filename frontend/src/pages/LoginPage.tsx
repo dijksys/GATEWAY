@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowRight, Loader2, Mail } from "lucide-react";
 import {
   AuthLayout,
@@ -9,11 +9,12 @@ import {
   labelClass,
   primaryButtonClass,
 } from "../components/AuthLayout";
+import { GoogleAuthButton } from "../components/GoogleAuthButton";
 import { OtpInput } from "../components/OtpInput";
 import type { OtpStatus } from "../components/OtpInput";
 import { TurnstileWidget } from "../components/TurnstileWidget";
 import { useAuth } from "../context/AuthContext";
-import { api, ApiError } from "../lib/api";
+import { api, ApiError, googleAuthErrorMessage } from "../lib/api";
 
 type Step = "email" | "otp";
 
@@ -28,8 +29,10 @@ function errorMessage(error: unknown): string {
 
 export default function LoginPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { refresh } = useAuth();
 
+  const [oauthError, setOauthError] = useState<string | null>(null);
   const [step, setStep] = useState<Step>("email");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
@@ -57,6 +60,17 @@ export default function LoginPage() {
     const timer = window.setTimeout(() => setCooldown((value) => Math.max(0, value - 1)), 1000);
     return () => window.clearTimeout(timer);
   }, [cooldown]);
+
+  // Errores OAuth por lista blanca: se muestra el mensaje y se limpia ?error= de la URL.
+  useEffect(() => {
+    const code = searchParams.get("error");
+    if (!code) return;
+    const message = googleAuthErrorMessage(code);
+    if (message) setOauthError(message);
+    const next = new URLSearchParams(searchParams);
+    next.delete("error");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   const clearRequestToken = useCallback(() => setRequestToken(""), []);
   const clearVerifyTurnstile = useCallback(() => setVerifyTurnstileToken(""), []);
@@ -92,6 +106,7 @@ export default function LoginPage() {
   const handleRequestCode = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!requestToken) return;
+    setOauthError(null);
     setLoading(true);
     const ok = await requestCode(requestToken);
     setLoading(false);
@@ -221,7 +236,7 @@ export default function LoginPage() {
     >
       {step === "email" ? (
         <form onSubmit={handleRequestCode} className="space-y-5" noValidate>
-          {error ? <FormAlert>{error}</FormAlert> : null}
+          {error ?? oauthError ? <FormAlert>{error ?? oauthError}</FormAlert> : null}
 
           <div>
             <label htmlFor="email" className={labelClass}>
@@ -241,6 +256,8 @@ export default function LoginPage() {
               autoFocus
             />
           </div>
+
+          <GoogleAuthButton />
 
           <div>
             <TurnstileWidget

@@ -28,6 +28,11 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(logger)
 
+	if err := cfg.Validate(); err != nil {
+		logger.Error("invalid configuration", "error", err)
+		os.Exit(1)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -70,8 +75,19 @@ func main() {
 
 	usersSvc := users.NewService(users.NewRepository(pool))
 	sender := mailer.NewResendSender(cfg.ResendAPIKey, cfg.ResendFromEmail, logger)
+	googleProvider, err := auth.NewGoogleOAuth(cfg)
+	if err != nil {
+		logger.Error("google oauth configuration failed", "error", err)
+		os.Exit(1)
+	}
+	if googleProvider != nil {
+		logger.Info("google oauth enabled")
+	} else {
+		logger.Info("google oauth disabled")
+	}
+
 	authSvc := auth.NewService(auth.NewRepository(pool), usersSvc, sender, turnstileVerifier, cfg, logger)
-	authHandler := auth.NewHandler(authSvc, cfg)
+	authHandler := auth.NewHandler(authSvc, cfg, googleProvider)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", healthHandler(pool))

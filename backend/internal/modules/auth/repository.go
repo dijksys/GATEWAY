@@ -3,10 +3,14 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gateway/internal/modules/users"
 )
 
 type Repository struct {
@@ -115,4 +119,122 @@ func (r *Repository) FindSessionByHash(ctx context.Context, tokenHash string) (S
 func (r *Repository) DeleteSession(ctx context.Context, id string) error {
 	_, err := r.db.Exec(ctx, `DELETE FROM sessions WHERE id = $1::uuid`, id)
 	return err
+}
+
+var errGoogleLinkConflict = errors.New("google identity link conflict")
+
+const googleUserColumns = `u.id::text, u.email, u.full_name, u.email_verified, u.created_at, u.updated_at`
+
+func scanGoogleUser(row pgx.Row) (users.User, error) {
+	var u users.User
+	if err := row.Scan(&u.ID, &u.Email, &u.FullName, &u.EmailVerified, &u.CreatedAt, &u.UpdatedAt); err != nil {
+		return users.User{}, err
+	}
+	return u, nil
+}
+
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
+
+// ResolveGoogleUser resuelve la cuenta local para una identidad de Google verificada.
+// Orden: identidad (provider, sub) ya vinculada -> usuario local con el mismo email
+// verificado -> usuario nuevo con su identidad. Reintenta ante conflictos de unicidad
+// por carreras concurrentes.
+func (r *Repository) ResolveGoogleUser(ctx context.Context, subject, email, fullName string) (users.User, error) {
+	const maxAttempts = 4
+	var lastErr error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		user, err := r.resolveGoogleUserOnce(ctx, subject, email, fullName)
+		if err == nil {
+			return user, nil
+		}
+		if errors.Is(err, errGoogleLinkConflict) {
+			lastErr = err
+			continue
+		}
+		return users.User{}, err
+	}
+	return users.User{}, fmt.Errorf("resolve google user after retries: %w", lastErr)
+}
+
+func (r *Repository) resolveGoogleUserOnce(ctx context.Context, subject, email, fullName string) (users.User, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return users.User{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// 1. Identidad de Google ya vinculada: se usa siempre el subject como identificador.
+	user, err := scanGoogleUser(tx.QueryRow(ctx,
+		`SELECT `+googleUserColumns+`
+		 FROM user_identities i
+		 JOIN users u ON u.id = i.user_id
+		 WHERE i.provider = $1 AND i.provider_subject = $2`,
+		googleProviderName, subject,
+	))
+	switch {
+	case err == nil:
+		return user, tx.Commit(ctx)
+	case !errors.Is(err, pgx.ErrNoRows):
+		return users.User{}, err
+	}
+
+	// 2. Usuario local con el mismo email normalizado.
+	user, err = scanGoogleUser(tx.QueryRow(ctx,
+		`SELECT `+googleUserColumns+` FROM users u WHERE u.email = $1`, email,
+	))
+	switch {
+	case err == nil:
+		if !user.EmailVerified {
+			// No se vincula automáticamente una cuenta local sin verificar.
+			return users.User{}, ErrGoogleAccountUnverified
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO user_identities (user_id, provider, provider_subject, email_at_link)
+			 VALUES ($1::uuid, $2, $3, $4)`,
+			user.ID, googleProviderName, subject, email,
+		); err != nil {
+			if isUniqueViolation(err) {
+				return users.User{}, errGoogleLinkConflict
+			}
+			return users.User{}, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return users.User{}, err
+		}
+		// Se conserva el usuario local existente (email y full_name sin cambios).
+		return user, nil
+	case !errors.Is(err, pgx.ErrNoRows):
+		return users.User{}, err
+	}
+
+	// 3. Usuario nuevo + identidad Google dentro de la misma transacción.
+	user, err = scanGoogleUser(tx.QueryRow(ctx,
+		`INSERT INTO users (email, full_name, email_verified)
+		 VALUES ($1, $2, TRUE)
+		 RETURNING id::text, email, full_name, email_verified, created_at, updated_at`,
+		email, fullName,
+	))
+	if err != nil {
+		if isUniqueViolation(err) {
+			return users.User{}, errGoogleLinkConflict
+		}
+		return users.User{}, err
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO user_identities (user_id, provider, provider_subject, email_at_link)
+		 VALUES ($1::uuid, $2, $3, $4)`,
+		user.ID, googleProviderName, subject, email,
+	); err != nil {
+		if isUniqueViolation(err) {
+			return users.User{}, errGoogleLinkConflict
+		}
+		return users.User{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return users.User{}, err
+	}
+	return user, nil
 }

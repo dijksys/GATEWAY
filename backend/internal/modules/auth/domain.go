@@ -31,6 +31,9 @@ var (
 	ErrTooManyAttempts = errors.New("too many otp attempts")
 	ErrSessionNotFound = errors.New("session not found")
 	ErrInvalidSession  = errors.New("invalid session")
+
+	ErrGoogleAccountUnverified = errors.New("google email matches an unverified local account")
+	ErrGoogleInvalidIdentity   = errors.New("invalid google identity")
 )
 
 var codePattern = regexp.MustCompile(`^\d{6}$`)

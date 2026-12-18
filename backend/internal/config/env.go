@@ -1,6 +1,8 @@
 package config
 
 import (
+	"errors"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -19,6 +21,11 @@ type Config struct {
 
 	TurnstileSecretKey string
 	TurnstileEnabled   bool
+
+	GoogleOAuthEnabled bool
+	GoogleClientID     string
+	GoogleClientSecret string
+	GoogleRedirectURL  string
 
 	OTPExpiry          time.Duration
 	OTPCooldown        time.Duration
@@ -39,6 +46,10 @@ func Load() Config {
 		FrontendOrigin:     getenv("FRONTEND_ORIGIN", "http://localhost:3000"),
 		TurnstileSecretKey: getenv("TURNSTILE_SECRET_KEY", "1x0000000000000000000000000000000AA"),
 		TurnstileEnabled:   getenvBool("TURNSTILE_ENABLED", true),
+		GoogleOAuthEnabled: getenvBool("GOOGLE_OAUTH_ENABLED", false),
+		GoogleClientID:     strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),
+		GoogleClientSecret: strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET")),
+		GoogleRedirectURL:  getenv("GOOGLE_REDIRECT_URL", "http://localhost:3000/api/v1/auth/google/callback"),
 		OTPExpiry:          10 * time.Minute,
 		OTPCooldown:        60 * time.Second,
 		OTPMaxAttempts:     5,
@@ -62,6 +73,28 @@ func (c Config) UsingTestTurnstile() bool {
 	return strings.HasPrefix(c.TurnstileSecretKey, "1x0000000000") ||
 		strings.HasPrefix(c.TurnstileSecretKey, "2x0000000000") ||
 		strings.HasPrefix(c.TurnstileSecretKey, "3x0000000000")
+}
+
+// Validate comprueba la configuración que debe ser válida al arrancar la API.
+// Con GOOGLE_OAUTH_ENABLED=false no exige credenciales de Google.
+func (c Config) Validate() error {
+	if !c.GoogleOAuthEnabled {
+		return nil
+	}
+	if c.GoogleClientID == "" || c.GoogleClientSecret == "" {
+		return errors.New("GOOGLE_OAUTH_ENABLED=true requiere GOOGLE_CLIENT_ID y GOOGLE_CLIENT_SECRET")
+	}
+	if c.GoogleRedirectURL == "" {
+		return errors.New("GOOGLE_OAUTH_ENABLED=true requiere GOOGLE_REDIRECT_URL")
+	}
+	if strings.ContainsAny(c.GoogleRedirectURL, " \t\r\n") {
+		return errors.New("GOOGLE_REDIRECT_URL no debe contener espacios")
+	}
+	u, err := url.Parse(c.GoogleRedirectURL)
+	if err != nil || !u.IsAbs() || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.Fragment != "" {
+		return errors.New("GOOGLE_REDIRECT_URL debe ser una URL absoluta http/https válida")
+	}
+	return nil
 }
 
 func (c Config) SessionDuration(remember bool) time.Duration {
