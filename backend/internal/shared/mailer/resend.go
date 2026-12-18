@@ -54,6 +54,8 @@ type resendRequest struct {
 	To      []string `json:"to"`
 	Subject string   `json:"subject"`
 	HTML    string   `json:"html"`
+	// Text es la alternativa en texto plano que Resend envía para clientes sin HTML.
+	Text string `json:"text"`
 }
 
 func (s *ResendSender) SendOTP(ctx context.Context, msg OTPMessage) error {
@@ -65,6 +67,7 @@ func (s *ResendSender) SendOTP(ctx context.Context, msg OTPMessage) error {
 		To:      []string{msg.To},
 		Subject: subject,
 		HTML:    renderOTPEmail(preheader, title, intro, msg.Code, msg.ExpiresIn),
+		Text:    renderOTPText(title, intro, msg.Code, msg.ExpiresIn),
 	})
 	if err != nil {
 		return fmt.Errorf("resend: encode payload: %w", err)
@@ -154,6 +157,12 @@ type otpEmailData struct {
 	Expiry     string
 }
 
+// renderOTPText construye la alternativa en texto plano del correo (sin HTML ni recursos).
+func renderOTPText(title, intro, code string, expiresIn time.Duration) string {
+	return fmt.Sprintf("GATEWAY\n\n%s\n\n%s\n\nCódigo: %s\n\n%s\n\nSi no solicitaste este código, puedes ignorar este correo. Nunca compartas el código con nadie.\n\nEste mensaje fue enviado automáticamente por GATEWAY. No respondas a este correo.\n",
+		title, intro, code, expiryNotice(expiresIn))
+}
+
 // otpEmailHTML es la única plantilla para login y registro; solo cambian los textos.
 // Usa tablas, estilos inline y ningún recurso externo para maximizar compatibilidad.
 const otpEmailHTML = `<!doctype html>
@@ -164,18 +173,27 @@ const otpEmailHTML = `<!doctype html>
     <meta name="color-scheme" content="light">
     <meta name="supported-color-schemes" content="light">
     <title>{{.Title}}</title>
+    <style>
+      /* Ajuste para pantallas estrechas; los estilos inline conservan el tamano de escritorio como respaldo. */
+      @media only screen and (max-width: 480px) {
+        .email-outer { padding-left: 8px !important; padding-right: 8px !important; }
+        .email-card-pad { padding-left: 12px !important; padding-right: 12px !important; }
+        .otp-digit { width: 40px !important; height: 46px !important; font-size: 21px !important; line-height: 21px !important; }
+        .otp-gap { width: 4px !important; height: 48px !important; }
+      }
+    </style>
   </head>
   <body style="margin:0;padding:0;width:100%;background-color:#F8FAFC;color:#111827;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;">
     <div style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;color:#F8FAFC;">{{.Preheader}}</div>
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;background-color:#F8FAFC;">
       <tr>
-        <td align="center" style="padding:24px 16px;">
+        <td align="center" class="email-outer" style="padding:24px 16px;">
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" align="center" style="width:100%;max-width:560px;border-collapse:collapse;">
             <tr>
               <td style="padding:0;background-color:#FFFFFF;border:1px solid #E5E7EB;border-radius:16px;">
                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
                   <tr>
-                    <td style="padding:36px 36px 32px 36px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#111827;">
+                    <td class="email-card-pad" style="padding:36px 36px 32px 36px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#111827;">
                       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
                         <tr>
                           <td style="font-size:12px;line-height:16px;font-weight:600;letter-spacing:0.12em;text-transform:uppercase;color:#111827;">GATEWAY</td>
@@ -197,8 +215,8 @@ const otpEmailHTML = `<!doctype html>
                             <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="border-collapse:separate;border-spacing:0;margin:0 auto;">
                               <tr>
                                 {{- range $index, $digit := .CodeDigits}}
-                                {{- if $index}}<td width="4" height="46" class="otp-gap" style="width:4px;height:46px;padding:0;font-size:0;line-height:0;"></td>{{end}}
-                                <td width="30" height="44" align="center" valign="middle" class="otp-digit" style="width:30px;height:44px;padding:0;background-color:#FFFFFF;border:1px solid #D1D5DB;border-radius:10px;font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:22px;line-height:22px;font-weight:700;color:#111827;text-align:center;vertical-align:middle;mso-line-height-rule:exactly;">{{$digit}}</td>
+                                {{- if $index}}<td width="8" height="52" class="otp-gap" style="width:8px;height:52px;padding:0;font-size:0;line-height:0;"></td>{{end}}
+                                <td width="46" height="50" align="center" valign="middle" class="otp-digit" style="width:46px;height:50px;padding:0;background-color:#FFFFFF;border:1px solid #D1D5DB;border-radius:12px;font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:24px;line-height:24px;font-weight:700;color:#111827;text-align:center;vertical-align:middle;mso-line-height-rule:exactly;">{{$digit}}</td>
                                 {{- end}}
                               </tr>
                             </table>

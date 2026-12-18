@@ -26,6 +26,7 @@ var (
 	otpDigitCellPattern    = regexp.MustCompile(`(?s)<td\b[^>]*class="otp-digit"[^>]*>(.*?)</td>`)
 	otpDigitTagPattern     = regexp.MustCompile(`<td\b[^>]*class="otp-digit"[^>]*>`)
 	otpGapCellPattern      = regexp.MustCompile(`(?s)<td\b[^>]*class="otp-gap"[^>]*>(.*?)</td>`)
+	otpGapTagPattern       = regexp.MustCompile(`<td\b[^>]*class="otp-gap"[^>]*>`)
 )
 
 // extractOTPDigits devuelve el contenido de cada casilla OTP en el orden del HTML.
@@ -169,14 +170,47 @@ func TestRenderOTPEmailPerPurpose(t *testing.T) {
 				if strings.Contains(tag, "letter-spacing") {
 					t.Errorf("casilla %d no debe depender de letter-spacing: %s", i, tag)
 				}
-				for _, attr := range []string{`width="30"`, `height="44"`, "border:1px solid #D1D5DB", "background-color:#FFFFFF", "border-radius:10px"} {
+				// Tamano de escritorio en atributos HTML y estilos inline (respaldo sin CSS).
+				for _, attr := range []string{
+					`width="46"`, `height="50"`,
+					"width:46px", "height:50px",
+					"font-size:24px", "line-height:24px", "font-weight:700",
+					"border:1px solid #D1D5DB", "background-color:#FFFFFF", "border-radius:12px",
+				} {
 					if !strings.Contains(tag, attr) {
 						t.Errorf("casilla %d sin %q: %s", i, attr, tag)
 					}
 				}
 			}
+			gapTags := otpGapTagPattern.FindAllString(html, -1)
+			if len(gapTags) != 5 {
+				t.Fatalf("etiquetas separadoras = %d, want 5", len(gapTags))
+			}
+			for i, tag := range gapTags {
+				for _, attr := range []string{`width="8"`, `height="52"`, "width:8px", "height:52px"} {
+					if !strings.Contains(tag, attr) {
+						t.Errorf("separador %d sin %q: %s", i, attr, tag)
+					}
+				}
+			}
 			if strings.Contains(html, "&nbsp;") {
 				t.Error("el HTML no debe usar &nbsp; para separar los dígitos")
+			}
+
+			// Ajuste responsive por clase dentro de <style>; los estilos inline siguen siendo el respaldo.
+			for _, want := range []string{
+				"<style>",
+				"@media only screen and (max-width: 480px)",
+				".email-outer { padding-left: 8px !important; padding-right: 8px !important; }",
+				".email-card-pad { padding-left: 12px !important; padding-right: 12px !important; }",
+				".otp-digit { width: 40px !important; height: 46px !important; font-size: 21px !important; line-height: 21px !important; }",
+				".otp-gap { width: 4px !important; height: 48px !important; }",
+				`class="email-outer"`,
+				`class="email-card-pad"`,
+			} {
+				if !strings.Contains(html, want) {
+					t.Errorf("HTML responsive sin %q", want)
+				}
 			}
 
 			// El preheader está oculto, es breve y no contiene el OTP.
@@ -328,6 +362,68 @@ func TestRenderOTPEmailEscapesDynamicValues(t *testing.T) {
 	}
 }
 
+func TestRenderOTPText(t *testing.T) {
+	const code = "012345"
+	tests := []struct {
+		name    string
+		purpose string
+	}{
+		{"login", PurposeLogin},
+		{"register", PurposeRegister},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, title, intro := emailCopy(tc.purpose)
+			text := renderOTPText(title, intro, code, 7*time.Minute)
+			if !strings.HasPrefix(text, "GATEWAY\n\n") {
+				t.Errorf("el texto plano debe empezar por el wordmark GATEWAY: %q", text)
+			}
+			for _, want := range []string{
+				title,
+				intro,
+				"Código: 012345",
+				"Este código vence en 7 minutos y solo puede utilizarse una vez.",
+				"Si no solicitaste este código, puedes ignorar este correo.",
+				"Nunca compartas el código con nadie.",
+				"enviado automáticamente por GATEWAY",
+				"No respondas a este correo.",
+			} {
+				if !strings.Contains(text, want) {
+					t.Errorf("texto plano sin %q:\n%s", want, text)
+				}
+			}
+			if strings.Contains(text, "10 minutos") {
+				t.Error("el texto plano no debe usar una caducidad fija de 10 minutos")
+			}
+			if strings.Contains(text, "0 1 2 3 4 5") {
+				t.Error("el código debe ir concatenado sin separadores en el texto plano")
+			}
+			if strings.ContainsAny(text, "<>") {
+				t.Errorf("el texto plano no debe contener etiquetas HTML: %q", text)
+			}
+		})
+	}
+
+	short := renderOTPText(loginTitle, loginIntro, "482913", 45*time.Second)
+	if !strings.Contains(short, "Este código vence en 1 minuto y solo puede utilizarse una vez.") || strings.Contains(short, "0 minutos") {
+		t.Errorf("caducidad incorrecta en texto plano corto: %q", short)
+	}
+}
+
+func TestOTPBoxLayoutFitsWithoutOverflow(t *testing.T) {
+	// Escritorio: casillas 46+2 de borde, 5 huecos de 8; contenido de tarjeta 560-2-72.
+	desktopRow := 6*(46+2) + 5*8
+	if desktopRow > 560-2-72 {
+		t.Errorf("fila de escritorio = %dpx, excede el ancho interior de la tarjeta", desktopRow)
+	}
+	// Movil 320px: padding exterior 8, borde de tarjeta 1 y padding interior 12 por lado.
+	mobileRow := 6*(40+2) + 5*4
+	availableAt320 := 320 - 2*8 - 2*1 - 2*12
+	if mobileRow > availableAt320 {
+		t.Errorf("fila movil = %dpx, excede %dpx disponibles a 320px", mobileRow, availableAt320)
+	}
+}
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -403,6 +499,16 @@ func TestResendSendOTPPayload(t *testing.T) {
 				t.Errorf("Content-Type = %q", got)
 			}
 
+			var rawPayload map[string]json.RawMessage
+			if err := json.Unmarshal(gotBody, &rawPayload); err != nil {
+				t.Fatalf("payload JSON inválido: %v", err)
+			}
+			for _, key := range []string{"from", "to", "subject", "html", "text"} {
+				if _, ok := rawPayload[key]; !ok {
+					t.Errorf("el payload JSON debe incluir %q", key)
+				}
+			}
+
 			var payload resendRequest
 			if err := json.Unmarshal(gotBody, &payload); err != nil {
 				t.Fatalf("payload JSON inválido: %v", err)
@@ -444,6 +550,29 @@ func TestResendSendOTPPayload(t *testing.T) {
 			match := hiddenPreheaderPattern.FindStringSubmatch(payload.HTML)
 			if len(match) != 2 || strings.Contains(match[1], code) {
 				t.Errorf("preheader ausente o con OTP: %v", match)
+			}
+
+			// Alternativa en texto plano: código concatenado sin separadores, caducidad y aviso.
+			for _, want := range []string{
+				tc.wantTitle,
+				"Código: " + code,
+				"Este código vence en 7 minutos y solo puede utilizarse una vez.",
+				"Si no solicitaste este código, puedes ignorar este correo.",
+				"Nunca compartas el código con nadie.",
+				"enviado automáticamente por GATEWAY",
+			} {
+				if !strings.Contains(payload.Text, want) {
+					t.Errorf("texto plano del payload sin %q: %q", want, payload.Text)
+				}
+			}
+			if strings.Contains(payload.Text, "4 8 2 9 1 3") || strings.Contains(payload.Text, "10 minutos") {
+				t.Errorf("texto plano con separadores o caducidad fija: %q", payload.Text)
+			}
+			if strings.ContainsAny(payload.Text, "<>") {
+				t.Errorf("el texto plano no debe contener etiquetas HTML: %q", payload.Text)
+			}
+			if strings.Contains(payload.Text, msg.FullName) {
+				t.Error("el texto plano no debe incluir el nombre completo")
 			}
 		})
 	}
