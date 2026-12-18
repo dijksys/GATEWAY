@@ -77,7 +77,11 @@ func hasSessionCookie(rec *httptest.ResponseRecorder) bool {
 
 func validGoogleCallbackRequest(state, nonce, verifier string) *http.Request {
 	req := httptest.NewRequest(http.MethodGet,
-		googleCallbackPath+"?code=auth-code&state="+url.QueryEscape(state)+"&return_to="+url.QueryEscape("https://evil.example"),
+		googleCallbackPath+"?code=auth-code&state="+url.QueryEscape(state)+
+			"&return_to="+url.QueryEscape("https://evil.example")+
+			"&redirect="+url.QueryEscape("https://evil.example/redirect")+
+			"&redirect_uri="+url.QueryEscape("https://evil.example/callback")+
+			"&next="+url.QueryEscape("https://evil.example/next"),
 		nil,
 	)
 	req.AddCookie(&http.Cookie{Name: googleStateCookie, Value: state})
@@ -164,7 +168,7 @@ func TestGoogleStartEnabled(t *testing.T) {
 	provider := &fakeGoogleProvider{authURL: "https://accounts.google.com/o/oauth2/v2/auth?client_id=test&response_type=code"}
 	h := NewHandler(nil, cfg, provider)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/google/start?return_to=https://evil.example&redirect_uri=https://evil.example", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/google/start?return_to=https://evil.example&redirect=https://evil.example&redirect_uri=https://evil.example&next=https://evil.example", nil)
 	rec := httptest.NewRecorder()
 	h.GoogleStart(rec, req)
 
@@ -229,7 +233,11 @@ func assertTempCookiesCleared(t *testing.T, rec *httptest.ResponseRecorder) {
 func TestGoogleCallbackCancelled(t *testing.T) {
 	h := NewHandler(nil, googleTestConfig(true), &fakeGoogleProvider{})
 	req := httptest.NewRequest(http.MethodGet,
-		googleCallbackPath+"?error=access_denied&error_description=detalle-interno-secreto&return_to="+url.QueryEscape("https://evil.example"), nil)
+		googleCallbackPath+"?error=access_denied&error_description=detalle-interno-secreto"+
+			"&return_to="+url.QueryEscape("https://evil.example")+
+			"&redirect="+url.QueryEscape("https://evil.example/redirect")+
+			"&redirect_uri="+url.QueryEscape("https://evil.example/callback")+
+			"&next="+url.QueryEscape("https://evil.example/next"), nil)
 	req.AddCookie(&http.Cookie{Name: googleStateCookie, Value: "state"})
 	rec := httptest.NewRecorder()
 

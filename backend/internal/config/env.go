@@ -75,9 +75,63 @@ func (c Config) UsingTestTurnstile() bool {
 		strings.HasPrefix(c.TurnstileSecretKey, "3x0000000000")
 }
 
-// Validate comprueba la configuración que debe ser válida al arrancar la API.
+// IsLocalFrontendOrigin indica si FRONTEND_ORIGIN apunta a loopback local.
+func (c Config) IsLocalFrontendOrigin() bool {
+	u, err := url.Parse(c.FrontendOrigin)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
+}
+
+func normalizeFrontendOrigin(raw string, production bool) (string, error) {
+	if raw == "" {
+		return "", errors.New("FRONTEND_ORIGIN es obligatorio (por ejemplo http://localhost:3000)")
+	}
+	if strings.ContainsAny(raw, " \t\r\n") {
+		return "", errors.New("FRONTEND_ORIGIN no debe contener espacios")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || !u.IsAbs() || u.Host == "" || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", errors.New("FRONTEND_ORIGIN debe ser una URL absoluta http/https válida")
+	}
+	if u.User != nil {
+		return "", errors.New("FRONTEND_ORIGIN no debe incluir usuario ni contraseña")
+	}
+	if u.RawQuery != "" || u.ForceQuery {
+		return "", errors.New("FRONTEND_ORIGIN no debe incluir query")
+	}
+	if u.Fragment != "" || u.RawFragment != "" {
+		return "", errors.New("FRONTEND_ORIGIN no debe incluir fragmento")
+	}
+	if u.Path != "" && u.Path != "/" {
+		return "", errors.New("FRONTEND_ORIGIN debe ser solo un origen, sin ruta")
+	}
+	if production && u.Scheme != "https" {
+		return "", errors.New("FRONTEND_ORIGIN debe usar https en producción")
+	}
+	u.Path = ""
+	u.RawPath = ""
+	return u.Scheme + "://" + u.Host, nil
+}
+
+// Validate comprueba y normaliza la configuración que debe ser válida al arrancar la API.
 // Con GOOGLE_OAUTH_ENABLED=false no exige credenciales de Google.
-func (c Config) Validate() error {
+func (c *Config) Validate() error {
+	origin, err := normalizeFrontendOrigin(c.FrontendOrigin, c.IsProduction())
+	if err != nil {
+		return err
+	}
+	c.FrontendOrigin = origin
+
+	if c.IsProduction() && !c.CookieSecure {
+		return errors.New("COOKIE_SECURE debe ser true en producción (requiere HTTPS)")
+	}
+
 	if !c.GoogleOAuthEnabled {
 		return nil
 	}

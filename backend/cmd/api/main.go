@@ -32,6 +32,16 @@ func main() {
 		logger.Error("invalid configuration", "error", err)
 		os.Exit(1)
 	}
+	logger.Info("effective configuration",
+		"app_env", cfg.AppEnv,
+		"frontend_origin", cfg.FrontendOrigin,
+		"google_redirect_url", cfg.GoogleRedirectURL,
+		"google_oauth_enabled", cfg.GoogleOAuthEnabled,
+	)
+	if !cfg.IsProduction() && !cfg.IsLocalFrontendOrigin() {
+		logger.Warn("FRONTEND_ORIGIN is not localhost in development: OAuth redirects will leave the local environment",
+			"frontend_origin", cfg.FrontendOrigin)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

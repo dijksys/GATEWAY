@@ -60,7 +60,7 @@ services:
         VITE_TURNSTILE_SITE_KEY: ${VITE_TURNSTILE_SITE_KEY:-1x00000000000000000000AA}
     restart: unless-stopped
     environment:
-      ALLOWED_HOSTS: "${ALLOWED_HOSTS:-a-415.win,.a-415.win,localhost,127.0.0.1}"
+      ALLOWED_HOSTS: "${ALLOWED_HOSTS:-localhost,127.0.0.1}"
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
     depends_on:

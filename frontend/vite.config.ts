@@ -6,7 +6,7 @@ import tailwindcss from "@tailwindcss/vite";
 const backendTarget = process.env.BACKEND_PROXY_TARGET ?? "http://backend:8080";
 
 // Hosts que Vite acepta en server/preview (el dominio público llega vía proxy inverso).
-const allowedHosts = (process.env.ALLOWED_HOSTS ?? "a-415.win,.a-415.win,localhost,127.0.0.1")
+const allowedHosts = (process.env.ALLOWED_HOSTS ?? "localhost,127.0.0.1")
   .split(",")
   .map((host) => host.trim())
   .filter(Boolean);

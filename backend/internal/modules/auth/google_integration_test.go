@@ -324,6 +324,58 @@ func TestGoogleCallbackIntegrationCreatesLocalSession(t *testing.T) {
 		}
 	})
 
+	t.Run("callback exitoso en local redirige a localhost y emite cookie HTTP", func(t *testing.T) {
+		email := uniqueGoogleEmail("callback-local")
+		cleanupUserByEmail(t, pool, email)
+		subject := "sub-callback-local-" + email
+		provider := &fakeGoogleProvider{identity: GoogleIdentity{
+			Subject:       subject,
+			Email:         email,
+			EmailVerified: true,
+			Name:          "Usuario Local",
+		}}
+		localCfg := integrationConfig()
+		localCfg.AppEnv = "development"
+		localCfg.FrontendOrigin = "http://localhost:3000/"
+		localCfg.CookieSecure = false
+		if err := localCfg.Validate(); err != nil {
+			t.Fatalf("Validate() error = %v", err)
+		}
+		if localCfg.FrontendOrigin != "http://localhost:3000" {
+			t.Fatalf("FrontendOrigin normalizado = %q", localCfg.FrontendOrigin)
+		}
+		handler := NewHandler(svc, localCfg, provider)
+
+		rec := httptest.NewRecorder()
+		handler.GoogleCallback(rec, validGoogleCallbackRequest("state-local", "nonce-local", "verifier-local"))
+
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("status = %d, want 303", rec.Code)
+		}
+		location := rec.Header().Get("Location")
+		if location != "http://localhost:3000/continue" {
+			t.Errorf("Location = %q, want http://localhost:3000/continue", location)
+		}
+		if strings.Contains(location, "evil.example") {
+			t.Errorf("Location no debe apuntar a parámetros externos: %q", location)
+		}
+		cookies := rec.Result().Cookies()
+		sessionCookie := findCookie(cookies, "auth_session")
+		if sessionCookie == nil || sessionCookie.Value == "" {
+			t.Fatalf("no se emitió auth_session: %v", cookies)
+		}
+		if sessionCookie.Secure {
+			t.Error("auth_session no debe llevar Secure con COOKIE_SECURE=false en HTTP local")
+		}
+		if !sessionCookie.HttpOnly || sessionCookie.SameSite != http.SameSiteLaxMode || sessionCookie.Path != "/" {
+			t.Errorf("atributos de auth_session incorrectos: %+v", sessionCookie)
+		}
+		if sessionCookie.MaxAge != 0 || !sessionCookie.Expires.IsZero() {
+			t.Errorf("la sesión de Google debe ser cookie volátil: %+v", sessionCookie)
+		}
+		assertTempCookiesCleared(t, rec)
+	})
+
 	t.Run("email local sin verificar se rechaza sin crear sesion", func(t *testing.T) {
 		email := uniqueGoogleEmail("callback-sinverificar")
 		cleanupUserByEmail(t, pool, email)

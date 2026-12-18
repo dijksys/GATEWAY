@@ -46,6 +46,8 @@ func signTestIDToken(t *testing.T, key *rsa.PrivateKey, kid string, claims map[s
 
 func TestGoogleOAuthAuthCodeURL(t *testing.T) {
 	cfg := config.Config{
+		AppEnv:             "development",
+		FrontendOrigin:     "http://localhost:3000",
 		GoogleOAuthEnabled: true,
 		GoogleClientID:     "client-id.apps.googleusercontent.com",
 		GoogleClientSecret: "super-secret-value",
@@ -105,10 +107,12 @@ func TestNewGoogleOAuthConfiguration(t *testing.T) {
 		t.Errorf("habilitado sin credenciales: provider=%v err=%v, want nil y error", provider, err)
 	}
 	provider, err := NewGoogleOAuth(config.Config{
+		AppEnv:             "development",
+		FrontendOrigin:     "http://localhost:3000",
 		GoogleOAuthEnabled: true,
 		GoogleClientID:     "id",
 		GoogleClientSecret: "secret",
-		GoogleRedirectURL:  "https://a-415.win/api/v1/auth/google/callback",
+		GoogleRedirectURL:  "http://localhost:3000/api/v1/auth/google/callback",
 	})
 	if err != nil || provider == nil {
 		t.Fatalf("configuración válida: provider=%v err=%v", provider, err)

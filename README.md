@@ -106,9 +106,9 @@ Con estas tres variables, Compose construye internamente `DATABASE_URL` para el 
 | Variable | Valor de ejemplo | Propósito |
 | --- | --- | --- |
 | `BACKEND_PORT` | `8080` | Puerto del host donde se publica la API; se enlaza a `127.0.0.1`. Dentro del contenedor el backend siempre escucha en `8080` |
-| `APP_ENV` | `development` | Entorno de la aplicación (`production` activa avisos de configuración insegura) |
-| `FRONTEND_ORIGIN` | `http://localhost:3000` | Origen permitido por CORS en el backend |
-| `COOKIE_SECURE` | `false` | Si es `true`, la cookie `auth_session` solo se envía por HTTPS (`Secure`). En local por HTTP debe ser `false` |
+| `APP_ENV` | `development` | Entorno de la aplicación. `production` exige `FRONTEND_ORIGIN` HTTPS y `COOKIE_SECURE=true` |
+| `FRONTEND_ORIGIN` | `http://localhost:3000` | Origen permitido por CORS en el backend **y origen al que el navegador vuelve tras completar Google OAuth** (`/continue` o `/login?error=...`). Debe ser una URL absoluta `http`/`https` con host, sin usuario/contraseña, query, fragmento ni ruta (se normaliza quitando la barra final). En producción exige HTTPS |
+| `COOKIE_SECURE` | `false` | Si es `true`, las cookies `auth_session` y OAuth temporales solo se envían por HTTPS (`Secure`). En local por HTTP debe ser `false`; en producción debe ser `true` |
 | `RESEND_API_KEY` | `dev_mock` | Clave de API de Resend. Con `dev_mock` o vacía se usa el emisor simulado (modo desarrollo) |
 | `RESEND_FROM_EMAIL` | `"GATEWAY <onboarding@resend.dev>"` | Remitente del correo. El valor de ejemplo es solo para desarrollo |
 | `OTP_SECRET` | `change-me-with-openssl-rand-hex-32` | Secreto (pepper) para el HMAC-SHA256 de los OTP. El valor de ejemplo es un placeholder; cámbialo por uno aleatorio |
@@ -117,14 +117,14 @@ Con estas tres variables, Compose construye internamente `DATABASE_URL` para el 
 | `GOOGLE_OAUTH_ENABLED` | `false` | Activa (`true`) o desactiva (`false`) el acceso con Google. En `false` no se exigen credenciales de Google y el flujo OTP sigue funcionando igual |
 | `GOOGLE_CLIENT_ID` | vacío | Client ID del cliente OAuth de tipo «Aplicación web» de Google Cloud. Obligatorio si `GOOGLE_OAUTH_ENABLED=true` |
 | `GOOGLE_CLIENT_SECRET` | vacío | Client Secret del cliente OAuth. Solo vive en el backend; nunca se expone al frontend ni en respuestas HTTP. Obligatorio si `GOOGLE_OAUTH_ENABLED=true` |
-| `GOOGLE_REDIRECT_URL` | `http://localhost:3000/api/v1/auth/google/callback` | URL pública del callback (la que ve el navegador y coincide con Google Cloud; no es `backend:8080`). Obligatoria si `GOOGLE_OAUTH_ENABLED=true` |
+| `GOOGLE_REDIRECT_URL` | `http://localhost:3000/api/v1/auth/google/callback` | Callback externo al que Google devuelve el navegador; debe coincidir carácter por carácter con la URI autorizada en Google Cloud. No es el destino posterior al login (ese es `FRONTEND_ORIGIN`) ni `backend:8080`. Obligatoria si `GOOGLE_OAUTH_ENABLED=true` |
 
 ### Frontend
 
 | Variable | Valor de ejemplo | Propósito |
 | --- | --- | --- |
 | `FRONTEND_PORT` | `3000` | Puerto del host donde se publica el frontend |
-| `ALLOWED_HOSTS` | `a-415.win,.a-415.win,localhost,127.0.0.1` | Lista separada por comas de hosts que Vite acepta en `server`/`preview`. Debe incluir los hosts con los que accedes al frontend (por ejemplo `localhost` o tu dominio) |
+| `ALLOWED_HOSTS` | `localhost,127.0.0.1` | Lista separada por comas de hosts que Vite acepta en `server`/`preview`. **No decide la redirección OAuth**. Debe incluir los hosts con los que accedes al frontend; en producción añade tu dominio |
 | `VITE_TURNSTILE_SITE_KEY` | `1x00000000000000000000AA` | Site key pública de Turnstile. Vite la incrusta en el bundle al construir la imagen frontend; si la cambias, reconstruye el frontend (`docker compose up -d --build frontend`). El valor de ejemplo es la site key oficial de prueba (solo desarrollo) |
 
 Notas importantes:
@@ -135,7 +135,9 @@ Notas importantes:
   ```
 - **`OTP_SECRET`** es un secreto usado para el HMAC de los OTP. El valor de `.env.example` es un placeholder; genera uno aleatorio con `openssl rand -hex 32`.
 - **`VITE_TURNSTILE_SITE_KEY`** se incrusta en el bundle durante la construcción de la imagen frontend. Al cambiarlo, reconstruye el frontend con `docker compose up -d --build frontend`.
-- **`ALLOWED_HOSTS`** debe incluir los hosts usados para acceder al frontend; si no, Vite responde con error de host no permitido.
+- **`ALLOWED_HOSTS`** debe incluir los hosts usados para acceder al frontend; si no, Vite responde con error de host no permitido. No controla a qué dominio redirige el backend tras OAuth: eso depende solo de `FRONTEND_ORIGIN`.
+- **No confundas `FRONTEND_ORIGIN`, `GOOGLE_REDIRECT_URL` y `ALLOWED_HOSTS`:** `FRONTEND_ORIGIN` es el destino al que vuelve el navegador después de Google (y el origen CORS); `GOOGLE_REDIRECT_URL` es la URI a la que Google devuelve el navegador durante el callback; `ALLOWED_HOSTS` solo lista hosts aceptados por Vite. En pruebas locales las dos primeras deben usar el mismo host base `http://localhost:3000`.
+- **Validación al arrancar:** el backend valida y normaliza `FRONTEND_ORIGIN` siempre (aunque Google esté deshabilitado) y rechaza valores con ruta distinta de `/`, query, fragmento, usuario/contraseña o esquema inválido. Con `APP_ENV=production` exige `FRONTEND_ORIGIN` HTTPS y `COOKIE_SECURE=true`. En desarrollo con `APP_ENV=development` permite `http://localhost:3000` y `http://127.0.0.1:3000`; si usas otro host emite un warning claro al arrancar porque las redirecciones OAuth saldrán del entorno local. Al arrancar, los logs INFO muestran `app_env`, `frontend_origin`, `google_redirect_url` y `google_oauth_enabled` (nunca el Client Secret).
 - **Google OAuth** está deshabilitado por defecto. Con `GOOGLE_OAUTH_ENABLED=false` no hace falta configurar las variables `GOOGLE_*` y el método OTP sigue funcionando normalmente. Al pasar a `true`, el backend valida al arrancar que `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` y `GOOGLE_REDIRECT_URL` estén presentes y sean válidos; si faltan, la API no arranca y muestra un error claro. En `.env` solo se guarda el secreto en el backend; no hay variables `VITE_GOOGLE_*` ni carga de Google Identity Services en el navegador.
 - Los valores de ejemplo de PostgreSQL, Resend, Turnstile y `OTP_SECRET` son de desarrollo. No los uses en producción.
 
@@ -234,6 +236,91 @@ GATEWAY ofrece dos métodos que conviven y comparten la misma sesión local (`au
 7. El backend responde con `303 See Other` a `FRONTEND_ORIGIN/continue`. El frontend recarga, `AuthContext` consulta `GET /api/v1/auth/me` y `ContinuePage` muestra el nombre y correo del usuario local. «Cerrar sesión» llama a `/api/v1/auth/logout` y revoca la sesión local.
 8. Errores: el backend redirige a `FRONTEND_ORIGIN/login?error=<código>` con códigos estables (`google_oauth_cancelled`, `google_oauth_failed`, `google_oauth_not_configured`, `google_oauth_email_unverified`). El frontend solo traduce códigos de una lista blanca a mensajes en español, limpia el parámetro `error` de la URL y nunca muestra `error_description` ni detalles internos. No se acepta `return_to` ni ninguna URL de retorno arbitraria.
 
+### Prueba local de Google OAuth (sin dominio público)
+
+Durante las pruebas locales **todo el flujo debe permanecer en `http://localhost:3000`**: la página que abres, el callback de Google y el destino posterior al login. `a-415.win` **no debe usarse** como origen ni callback mientras no exista un frontend publicado con HTTPS y un proxy inverso funcionando hacia GATEWAY.
+
+Valores locales exactos que debe contener `.env` (conserva tus `GOOGLE_CLIENT_ID` y `GOOGLE_CLIENT_SECRET` reales; no los sustituyas por placeholders ni los compartas):
+
+```dotenv
+APP_ENV=development
+FRONTEND_ORIGIN=http://localhost:3000
+COOKIE_SECURE=false
+
+GOOGLE_OAUTH_ENABLED=true
+GOOGLE_CLIENT_ID=TU_CLIENT_ID_REAL
+GOOGLE_CLIENT_SECRET=TU_CLIENT_SECRET_REAL
+GOOGLE_REDIRECT_URL=http://localhost:3000/api/v1/auth/google/callback
+
+FRONTEND_PORT=3000
+ALLOWED_HOSTS=localhost,127.0.0.1
+```
+
+En Google Cloud Console, el cliente OAuth de tipo **Aplicación web** debe tener exactamente:
+
+- **Orígenes autorizados de JavaScript:** `http://localhost:3000`
+- **URI de redireccionamiento autorizados:** `http://localhost:3000/api/v1/auth/google/callback`
+
+La URI de callback debe coincidir carácter por carácter con `GOOGLE_REDIRECT_URL` (esquema, host, puerto y ruta, sin barra final). No añadas `a-415.win` a esta configuración de pruebas.
+
+Cómo funciona cada variable y advertencias:
+
+- **`FRONTEND_ORIGIN`** controla el destino al que el backend redirige el navegador tras el callback correcto (`FRONTEND_ORIGIN/continue`) y tras errores/cancelaciones (`FRONTEND_ORIGIN/login?error=...`). También se usa para CORS.
+- **`GOOGLE_REDIRECT_URL`** controla únicamente el callback al que Google devuelve el navegador. No es el destino posterior al login ni debe apuntar a `http://backend:8080/...`; debe usar la URL pública que ve el navegador y pasa por el proxy de Vite.
+- **`ALLOWED_HOSTS`** solo indica a Vite qué cabeceras `Host` acepta en `server`/`preview`. Que contenga un dominio no provoca ninguna redirección OAuth.
+- **No mezcles hosts** (`localhost`, `127.0.0.1`, `a-415.win`) dentro de una misma prueba OAuth. Las cookies `auth_session` y temporales OAuth son host-only (no llevan `Domain`): si el callback termina en un host y la redirección cambia a otro, la cookie no se envía y `/continue` no reconoce la sesión.
+- **Accede siempre con `http://localhost:3000/login` o `http://localhost:3000/register`** (ni `127.0.0.1`, ni `a-415.win`, ni combinaciones).
+- **`COOKIE_SECURE=false`** es necesario para que las cookies funcionen sobre HTTP local; en producción HTTPS debe ser `true`. **`APP_ENV=development`** debe mantenerse durante las pruebas locales.
+- **No uses `docker compose down -v`** para resolver este problema: elimina el volumen de PostgreSQL y los datos locales.
+
+Tras editar `.env`, los cambios no afectan a un contenedor ya en ejecución: recrea al menos el backend (y el frontend si cambiaste `ALLOWED_HOSTS`):
+
+```bash
+docker compose up -d --force-recreate backend
+docker compose up -d --force-recreate frontend
+```
+
+Comprueba los valores efectivos del contenedor (no muestra el Client Secret):
+
+```bash
+docker compose exec backend sh -lc 'printf "APP_ENV=%s\nFRONTEND_ORIGIN=%s\nGOOGLE_REDIRECT_URL=%s\nCOOKIE_SECURE=%s\n" "$APP_ENV" "$FRONTEND_ORIGIN" "$GOOGLE_REDIRECT_URL" "$COOKIE_SECURE"'
+```
+
+Salida esperada en local:
+
+```text
+APP_ENV=development
+FRONTEND_ORIGIN=http://localhost:3000
+GOOGLE_REDIRECT_URL=http://localhost:3000/api/v1/auth/google/callback
+COOKIE_SECURE=false
+```
+
+Si `FRONTEND_ORIGIN` muestra `https://a-415.win`, el contenedor sigue con configuración de producción o con un `.env` incorrecto: corrige `.env` y recrea el backend. También puedes revisar los logs de arranque (`docker compose logs backend`): deben mostrar `app_env`, `frontend_origin`, `google_redirect_url` y `google_oauth_enabled` sin secretos.
+
+Procedimiento manual de prueba local:
+
+1. Copia `.env.example` a `.env` si todavía no existe.
+2. Aplica los valores locales indicados arriba y añade el Client ID/Secret entregados por Google Cloud.
+3. En Google Cloud, usa el cliente OAuth de tipo Aplicación web con el origen y callback `localhost` exactos.
+4. Desde la raíz del proyecto ejecuta:
+   ```bash
+   docker compose up -d --build
+   docker compose up -d --force-recreate backend
+   docker compose up -d --force-recreate frontend
+   docker compose ps
+   ```
+5. Comprueba el entorno efectivo con el comando de diagnóstico anterior.
+6. Abre `http://localhost:3000/login`.
+7. Pulsa «Continuar con Google».
+8. Completa el consentimiento de Google.
+9. Verifica que el navegador vuelve a `http://localhost:3000/continue` y muestra el nombre y correo de la cuenta Google.
+10. Recarga `/continue` y confirma que la sesión sigue activa.
+11. Cierra sesión y comprueba que vuelve a `http://localhost:3000/login`.
+12. Repite la prueba desde `/register` con una cuenta Google nueva y confirma que el usuario se crea una sola vez.
+13. Prueba también un email local OTP ya verificado (`email_verified=true`) y una cuenta local pendiente de verificación (`email_verified=false`) para comprobar las políticas de vinculación.
+
+No uses `docker compose down -v` en este procedimiento.
+
 ### Configurar Google Cloud (Google Auth Platform)
 
 1. Selecciona el proyecto correcto en Google Cloud.
@@ -267,22 +354,28 @@ GATEWAY ofrece dos métodos que conviven y comparten la misma sesión local (`au
   ```
 - Habilitar o deshabilitar Google no requiere reconstruir el frontend: el botón depende de `/api/v1/auth/providers`.
 
-### Producción con HTTPS (ejemplo orientativo `a-415.win`)
+### Configuración para producción (pendiente hasta desplegar)
 
-Si el host público real es `a-415.win` con HTTPS y el proxy inverso entrega `/api/v1/auth/google/callback` al backend, los valores equivalentes son (usa el host real si es otro):
+Esta configuración **no está activa** y no debe aplicarse en local. `a-415.win` no tiene todavía la web ni el proxy inverso de GATEWAY desplegados; no lo uses como origen ni callback de producción hasta que existan un frontend publicado, HTTPS y un proxy inverso que entregue el flujo a GATEWAY.
 
-- **Origen JavaScript:** `https://a-415.win`
-- **URI de redireccionamiento:** `https://a-415.win/api/v1/auth/google/callback`
-- Variables:
+Cuando el sitio real sí esté desplegado:
+
+- `APP_ENV=production` y `COOKIE_SECURE=true` (el backend rechaza arrancar en producción con `FRONTEND_ORIGIN` HTTP o `COOKIE_SECURE=false`).
+- `FRONTEND_ORIGIN` debe ser el origen HTTPS real del frontend, por ejemplo `https://tu-dominio-publico.example` (sin ruta ni barra final).
+- `GOOGLE_REDIRECT_URL` debe ser el callback HTTPS público exacto que enruta al backend, por ejemplo `https://tu-dominio-publico.example/api/v1/auth/google/callback` (nunca `backend:8080`).
+- Ambos valores deben estar registrados en el cliente OAuth de Google Cloud en sus secciones correspondientes: `FRONTEND_ORIGIN` como **Origen JavaScript autorizado** y `GOOGLE_REDIRECT_URL` como **URI de redireccionamiento autorizada**.
+- El proxy inverso debe enrutar `/api/v1/auth/google/callback` al backend y conservar las cabeceras `Set-Cookie` y `Location`.
+- Añade el dominio público a `ALLOWED_HOSTS` del frontend.
+- Variables orientativas cuando todo lo anterior esté desplegado:
   ```dotenv
   APP_ENV=production
   COOKIE_SECURE=true
-  FRONTEND_ORIGIN=https://a-415.win
+  FRONTEND_ORIGIN=https://tu-dominio-publico.example
   GOOGLE_OAUTH_ENABLED=true
-  GOOGLE_REDIRECT_URL=https://a-415.win/api/v1/auth/google/callback
+  GOOGLE_REDIRECT_URL=https://tu-dominio-publico.example/api/v1/auth/google/callback
   ```
 
-Registra las URIs de producción en Google Cloud como URIs autorizadas adicionales; no elimines la de desarrollo si sigues probando en local. `GOOGLE_REDIRECT_URL` debe ser siempre la URL pública que ve el navegador, nunca `backend:8080`.
+Registra las URIs de producción en Google Cloud como URIs autorizadas adicionales sin eliminar las de desarrollo si sigues probando en local. `GOOGLE_REDIRECT_URL` debe ser siempre la URL pública que ve el navegador, nunca `backend:8080`, y el retorno posterior al login lo sigue gobernando `FRONTEND_ORIGIN`.
 
 ## 10. Comandos habituales
 
@@ -339,7 +432,7 @@ BACKEND_PROXY_TARGET=http://localhost:8080 npm run dev
 ```
 
 - `BACKEND_PROXY_TARGET` permite cambiar el destino del proxy `/api/v1` en desarrollo nativo; por defecto es `http://backend:8080`.
-- `ALLOWED_HOSTS` acepta una lista separada por comas de hosts permitidos por Vite; por defecto `a-415.win,.a-415.win,localhost,127.0.0.1`.
+- `ALLOWED_HOSTS` acepta una lista separada por comas de hosts permitidos por Vite; por defecto `localhost,127.0.0.1` (añade tu dominio público solo si lo despliegas).
 - Para el widget real, exporta `VITE_TURNSTILE_SITE_KEY` en el entorno antes de `npm run dev` o crea un archivo de entorno de Vite en `frontend/` (no versionado).
 - El frontend consume `/api/v1`; en desarrollo nativo el proxy de Vite reenvía al backend indicado por `BACKEND_PROXY_TARGET`.
 
@@ -352,6 +445,7 @@ Backend:
 ```bash
 cd backend
 go test ./...
+go test -race ./...
 ```
 
 También puedes ejecutar los tests dentro de un contenedor Go sin instalar Go en el host:
@@ -387,7 +481,9 @@ docker compose config
 | Turnstile rechaza siempre el token | Se mezclaron claves de prueba y producción, el hostname no coincide con el widget, o con claves de prueba `siteverify` no devuelve `action` | Usa site key y secret key del mismo widget/entorno, añade el dominio al widget y a `ALLOWED_HOSTS`; en desarrollo local usa claves reales o `TURNSTILE_ENABLED=false` |
 | Cambiaste `VITE_TURNSTILE_SITE_KEY` y el widget sigue con la clave antigua | La site key se incrusta al construir la imagen frontend | Reconstruye el frontend: `docker compose up -d --build frontend` |
 | `No se pudo cargar la verificación de seguridad` o host bloqueado | El host usado no está en `ALLOWED_HOSTS` o no hay salida a `challenges.cloudflare.com` | Añade el host a `ALLOWED_HOSTS` en `.env` y reinicia el frontend; revisa la conexión del contenedor |
-| La cookie de sesión no se guarda en local | `COOKIE_SECURE=true` con acceso por HTTP | Usa `COOKIE_SECURE=false` en desarrollo local por HTTP; en producción sirve la app por HTTPS con `COOKIE_SECURE=true` |
+| La cookie de sesión no se guarda en local | `COOKIE_SECURE=true` con acceso por HTTP, o `APP_ENV=production` con configuración local | Usa `APP_ENV=development`, `FRONTEND_ORIGIN=http://localhost:3000` y `COOKIE_SECURE=false` en local; recrea el backend. En producción sirve la app por HTTPS con `COOKIE_SECURE=true` |
+| Tras completar Google el navegador termina en `a-415.win` (o en otro dominio) | `FRONTEND_ORIGIN` en `.env` o en el contenedor apunta a `https://a-415.win`; el navegador vuelve allí, pero la cookie `auth_session` es host-only de `localhost` y no se envía | Para pruebas locales pon `FRONTEND_ORIGIN=http://localhost:3000`, `GOOGLE_REDIRECT_URL=http://localhost:3000/api/v1/auth/google/callback`, `APP_ENV=development`, `COOKIE_SECURE=false` y recrea el backend (`docker compose up -d --force-recreate backend`). Comprueba el entorno efectivo con el comando de diagnóstico. `ALLOWED_HOSTS` no causa esta redirección |
+| El backend no arranca por configuración de `FRONTEND_ORIGIN` o cookies | `FRONTEND_ORIGIN` con ruta, query, fragmento, credenciales o esquema inválido; en producción HTTPS es obligatorio; o `COOKIE_SECURE=false` con `APP_ENV=production` | Usa solo un origen (`http://localhost:3000` en local), `COOKIE_SECURE=false` en desarrollo HTTP y `APP_ENV=production` + HTTPS + `COOKIE_SECURE=true` en producción. Revisa `docker compose logs backend` |
 | No puedo conectarme a `localhost:5432` | El servicio `db` no publica puertos al host | Usa `docker compose exec db psql -U gateway -d gateway` o publica el puerto en `docker-compose.yml` para desarrollo |
 | `make: command not found` | `make` no está instalado | Ejecuta los comandos `docker compose` equivalentes de la tabla de comandos habituales |
 | Los tests del backend fallan al ejecutarlos con `docker compose exec backend go test` | La imagen runtime no incluye Go | Ejecuta `go test ./...` con Go 1.25 nativo o con el contenedor `golang:1.25-alpine` mostrado arriba |
@@ -406,7 +502,8 @@ Antes de exponer GATEWAY en producción:
 
 - **No uses las credenciales predeterminadas de PostgreSQL** (`gateway`/`gateway`). Define una contraseña robusta y ten en cuenta que solo se aplica al inicializar un volumen nuevo.
 - **Genera un `OTP_SECRET` aleatorio**, por ejemplo con `openssl rand -hex 32`, y no reutilices el placeholder de `.env.example`.
-- Configura **`APP_ENV=production`**, **`COOKIE_SECURE=true`** y **`FRONTEND_ORIGIN`** con el origen HTTPS real (por ejemplo `https://tu-dominio.com`).
+- Configura **`APP_ENV=production`**, **`COOKIE_SECURE=true`** y **`FRONTEND_ORIGIN`** con el origen HTTPS real (por ejemplo `https://tu-dominio.com`). El backend rechaza arrancar si en producción `FRONTEND_ORIGIN` no es HTTPS o `COOKIE_SECURE=false`.
+- No uses `a-415.win` como origen ni callback hasta que el frontend, HTTPS y el proxy inverso estén realmente desplegados y operativos; hasta entonces todas las pruebas deben permanecer en `http://localhost:3000`.
 - Usa **claves reales de Turnstile y Resend**; no uses las claves de prueba ni `TURNSTILE_ENABLED=false` en producción.
 - Configura **`RESEND_FROM_EMAIL`** con una dirección de un dominio verificado en Resend; `onboarding@resend.dev` es solo para desarrollo.
 - No uses **`RESEND_API_KEY=dev_mock`** en producción: escribe los OTP en los logs del backend.
