@@ -5,9 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"html"
+	"html/template"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -57,13 +58,13 @@ type resendRequest struct {
 
 func (s *ResendSender) SendOTP(ctx context.Context, msg OTPMessage) error {
 	subject, title, intro := emailCopy(msg.Purpose)
-	minutes := int(msg.ExpiresIn.Minutes())
+	preheader := emailPreheader(msg.Purpose)
 
 	payload, err := json.Marshal(resendRequest{
 		From:    s.from,
 		To:      []string{msg.To},
 		Subject: subject,
-		HTML:    renderOTPEmail(title, intro, msg.Code, minutes),
+		HTML:    renderOTPEmail(preheader, title, intro, msg.Code, msg.ExpiresIn),
 	})
 	if err != nil {
 		return fmt.Errorf("resend: encode payload: %w", err)
@@ -90,47 +91,134 @@ func (s *ResendSender) SendOTP(ctx context.Context, msg OTPMessage) error {
 	return nil
 }
 
+// emailCopy devuelve el asunto, título e introducción según el propósito del OTP.
 func emailCopy(purpose string) (subject, title, intro string) {
 	if purpose == PurposeRegister {
-		return "Confirma tu correo — GATEWAY", "Verifica tu correo", "Usa este código para verificar tu correo y crear tu cuenta."
+		return "Verifica tu correo electrónico | GATEWAY",
+			"Verifica tu correo electrónico",
+			"Introduce este código para confirmar tu dirección de correo y completar el registro."
 	}
-	return "Tu código de inicio de sesión — GATEWAY", "Inicia sesión", "Usa este código para iniciar sesión en tu cuenta."
+	return "Tu código de acceso a GATEWAY",
+		"Inicia sesión en GATEWAY",
+		"Introduce este código en la pantalla de acceso para continuar."
 }
 
-func renderOTPEmail(title, intro, code string, minutes int) string {
-	safeTitle := html.EscapeString(title)
-	safeIntro := html.EscapeString(intro)
-	safeCode := html.EscapeString(code)
+// emailPreheader devuelve el texto de vista previa de la bandeja. Nunca incluye el código.
+func emailPreheader(purpose string) string {
+	if purpose == PurposeRegister {
+		return "Confirma tu correo electrónico para completar el registro."
+	}
+	return "Tu código de acceso a GATEWAY está listo."
+}
 
-	return fmt.Sprintf(`<!doctype html>
+// expiryMinutes redondea hacia arriba para no mostrar "0 minutos" con duraciones positivas.
+func expiryMinutes(expiresIn time.Duration) int {
+	if expiresIn <= 0 {
+		return 1
+	}
+	minutes := int(math.Ceil(expiresIn.Minutes()))
+	if minutes < 1 {
+		return 1
+	}
+	return minutes
+}
+
+func expiryNotice(expiresIn time.Duration) string {
+	minutes := expiryMinutes(expiresIn)
+	if minutes == 1 {
+		return "Este código vence en 1 minuto y solo puede utilizarse una vez."
+	}
+	return fmt.Sprintf("Este código vence en %d minutos y solo puede utilizarse una vez.", minutes)
+}
+
+type otpEmailData struct {
+	Preheader string
+	Title     string
+	Intro     string
+	Code      string
+	Expiry    string
+}
+
+// otpEmailHTML es la única plantilla para login y registro; solo cambian los textos.
+// Usa tablas, estilos inline y ningún recurso externo para maximizar compatibilidad.
+const otpEmailHTML = `<!doctype html>
 <html lang="es">
-  <body style="margin:0;padding:24px;background-color:#fafafa;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#18181b;">
-    <table role="presentation" width="100%%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="supported-color-schemes" content="light">
+    <title>{{.Title}}</title>
+  </head>
+  <body style="margin:0;padding:0;width:100%;background-color:#F8FAFC;color:#111827;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;">
+    <div style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;color:#F8FAFC;">{{.Preheader}}</div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;background-color:#F8FAFC;">
       <tr>
-        <td align="center">
-          <table role="presentation" width="100%%" cellpadding="0" cellspacing="0" style="max-width:420px;border-collapse:separate;background-color:#ffffff;border:1px solid #e4e4e7;border-radius:24px;padding:32px;">
+        <td align="center" style="padding:24px 16px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" align="center" style="width:100%;max-width:560px;border-collapse:collapse;">
             <tr>
-              <td style="font-size:12px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#71717a;">GATEWAY</td>
-            </tr>
-            <tr>
-              <td style="padding-top:14px;font-size:22px;font-weight:600;line-height:1.3;color:#18181b;">%s</td>
-            </tr>
-            <tr>
-              <td style="padding-top:8px;font-size:14px;line-height:1.6;color:#52525b;">%s</td>
-            </tr>
-            <tr>
-              <td align="center" style="padding:28px 0;">
-                <div style="display:inline-block;background-color:#f4f4f5;border-radius:16px;padding:16px 26px;font-size:34px;font-weight:700;letter-spacing:10px;color:#18181b;">%s</div>
+              <td style="padding:0;background-color:#FFFFFF;border:1px solid #E5E7EB;border-radius:16px;">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
+                  <tr>
+                    <td style="padding:36px 36px 32px 36px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#111827;">
+                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
+                        <tr>
+                          <td style="font-size:12px;line-height:16px;font-weight:600;letter-spacing:0.12em;text-transform:uppercase;color:#111827;">GATEWAY</td>
+                        </tr>
+                      </table>
+                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
+                        <tr>
+                          <td style="padding-top:28px;font-size:25px;line-height:32px;font-weight:600;letter-spacing:-0.2px;color:#111827;">{{.Title}}</td>
+                        </tr>
+                      </table>
+                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
+                        <tr>
+                          <td style="padding-top:12px;font-size:15px;line-height:24px;color:#6B7280;">{{.Intro}}</td>
+                        </tr>
+                      </table>
+                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;margin-top:28px;border-collapse:separate;background-color:#F3F4F6;border:1px solid #E5E7EB;border-radius:12px;">
+                        <tr>
+                          <td align="center" style="padding:22px 12px;font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:34px;line-height:40px;font-weight:700;letter-spacing:6px;color:#111827;white-space:nowrap;">{{.Code}}</td>
+                        </tr>
+                      </table>
+                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
+                        <tr>
+                          <td style="padding-top:12px;font-size:13px;line-height:20px;color:#6B7280;">{{.Expiry}}</td>
+                        </tr>
+                      </table>
+                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;margin-top:24px;border-collapse:collapse;">
+                        <tr>
+                          <td style="padding-top:20px;border-top:1px solid #E5E7EB;font-size:13px;line-height:20px;color:#6B7280;">Si no solicitaste este código, puedes ignorar este correo. Por seguridad, nunca compartas el código con nadie.</td>
+                        </tr>
+                      </table>
+                    </td>
+                  </tr>
+                </table>
               </td>
             </tr>
             <tr>
-              <td style="font-size:13px;line-height:1.6;color:#71717a;">El código expira en %d minutos. Si no lo solicitaste, ignora este correo.</td>
+              <td align="center" style="padding:20px 8px 0 8px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:18px;color:#6B7280;">Este mensaje fue enviado automáticamente por GATEWAY. No respondas a este correo.</td>
             </tr>
           </table>
-          <div style="padding-top:16px;font-size:12px;color:#a1a1aa;">Enviado por GATEWAY</div>
         </td>
       </tr>
     </table>
   </body>
-</html>`, safeTitle, safeIntro, safeCode, minutes)
+</html>`
+
+var otpEmailTemplate = template.Must(template.New("otp_email").Parse(otpEmailHTML))
+
+// renderOTPEmail usa html/template para escapar contextualmente todos los valores dinámicos.
+func renderOTPEmail(preheader, title, intro, code string, expiresIn time.Duration) string {
+	var buf bytes.Buffer
+	data := otpEmailData{
+		Preheader: preheader,
+		Title:     title,
+		Intro:     intro,
+		Code:      code,
+		Expiry:    expiryNotice(expiresIn),
+	}
+	// La plantilla es constante y solo recibe cadenas; escribir en bytes.Buffer no falla.
+	_ = otpEmailTemplate.Execute(&buf, data)
+	return buf.String()
 }
