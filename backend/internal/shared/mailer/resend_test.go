@@ -21,7 +21,22 @@ const (
 	registerIntro   = "Introduce este código para confirmar tu dirección de correo y completar el registro."
 )
 
-var hiddenPreheaderPattern = regexp.MustCompile(`(?s)<div style="[^"]*display:none[^"]*">(.*?)</div>`)
+var (
+	hiddenPreheaderPattern = regexp.MustCompile(`(?s)<div style="[^"]*display:none[^"]*">(.*?)</div>`)
+	otpDigitCellPattern    = regexp.MustCompile(`(?s)<td\b[^>]*class="otp-digit"[^>]*>(.*?)</td>`)
+	otpDigitTagPattern     = regexp.MustCompile(`<td\b[^>]*class="otp-digit"[^>]*>`)
+	otpGapCellPattern      = regexp.MustCompile(`(?s)<td\b[^>]*class="otp-gap"[^>]*>(.*?)</td>`)
+)
+
+// extractOTPDigits devuelve el contenido de cada casilla OTP en el orden del HTML.
+func extractOTPDigits(html string) []string {
+	matches := otpDigitCellPattern.FindAllStringSubmatch(html, -1)
+	digits := make([]string, len(matches))
+	for i, match := range matches {
+		digits[i] = match[1]
+	}
+	return digits
+}
 
 func TestEmailCopy(t *testing.T) {
 	subject, title, intro := emailCopy(PurposeLogin)
@@ -108,7 +123,6 @@ func TestRenderOTPEmailPerPurpose(t *testing.T) {
 				">GATEWAY</td>",
 				tc.title,
 				tc.intro,
-				">" + code + "</td>",
 				"Este código vence en 10 minutos y solo puede utilizarse una vez.",
 				"Si no solicitaste este código, puedes ignorar este correo.",
 				"nunca compartas el código con nadie.",
@@ -120,6 +134,49 @@ func TestRenderOTPEmailPerPurpose(t *testing.T) {
 				if !strings.Contains(html, want) {
 					t.Errorf("HTML sin %q", want)
 				}
+			}
+
+			// Seis casillas independientes, un dígito por casilla y en el orden original.
+			digits := extractOTPDigits(html)
+			if len(digits) != 6 {
+				t.Fatalf("casillas OTP = %d, want 6", len(digits))
+			}
+			for i, digit := range digits {
+				if len([]rune(digit)) != 1 || strings.TrimSpace(digit) != digit {
+					t.Errorf("casilla %d = %q, debe contener un único dígito sin espacios", i, digit)
+				}
+			}
+			if got := strings.Join(digits, ","); got != "4,8,2,9,1,3" || strings.Join(digits, "") != code {
+				t.Errorf("dígitos OTP = %s (join %q), want 4,8,2,9,1,3 (%s)", got, strings.Join(digits, ""), code)
+			}
+			if strings.Contains(html, ">"+code+"</td>") {
+				t.Error("el OTP no debe renderizarse como un único bloque")
+			}
+			gaps := otpGapCellPattern.FindAllStringSubmatch(html, -1)
+			if len(gaps) != 5 {
+				t.Errorf("celdas separadoras = %d, want 5", len(gaps))
+			}
+			for i, gap := range gaps {
+				if gap[1] != "" {
+					t.Errorf("la celda separadora %d no debe contener caracteres: %q", i, gap[1])
+				}
+			}
+			tags := otpDigitTagPattern.FindAllString(html, -1)
+			if len(tags) != 6 {
+				t.Fatalf("etiquetas de casilla OTP = %d, want 6", len(tags))
+			}
+			for i, tag := range tags {
+				if strings.Contains(tag, "letter-spacing") {
+					t.Errorf("casilla %d no debe depender de letter-spacing: %s", i, tag)
+				}
+				for _, attr := range []string{`width="30"`, `height="44"`, "border:1px solid #D1D5DB", "background-color:#FFFFFF", "border-radius:10px"} {
+					if !strings.Contains(tag, attr) {
+						t.Errorf("casilla %d sin %q: %s", i, attr, tag)
+					}
+				}
+			}
+			if strings.Contains(html, "&nbsp;") {
+				t.Error("el HTML no debe usar &nbsp; para separar los dígitos")
 			}
 
 			// El preheader está oculto, es breve y no contiene el OTP.
@@ -153,6 +210,38 @@ func TestRenderOTPEmailPerPurpose(t *testing.T) {
 				t.Errorf("el HTML contiene artefactos de formato: %q", html)
 			}
 		})
+	}
+}
+
+func TestOTPCodeDigits(t *testing.T) {
+	if got := strings.Join(otpCodeDigits("012345"), ","); got != "0,1,2,3,4,5" {
+		t.Errorf("otpCodeDigits(012345) = %s, debe conservar el cero inicial", got)
+	}
+	if got := otpCodeDigits("012345"); len(got) != 6 || got[0] != "0" {
+		t.Errorf("otpCodeDigits(012345) = %#v, want seis elementos empezando por 0", got)
+	}
+	if got := strings.Join(otpCodeDigits("12"), ","); got != "1,2,,,," {
+		t.Errorf("otpCodeDigits(12) = %q, want seis casillas con relleno vacío", got)
+	}
+	if got := strings.Join(otpCodeDigits("1234567"), ""); got != "123456" {
+		t.Errorf("otpCodeDigits(1234567) = %q, want solo los seis primeros", got)
+	}
+}
+
+func TestOTPEmailSixBoxesKeepLeadingZeros(t *testing.T) {
+	html := renderOTPEmail("Vista previa", "Título", "Introducción", "012345", 10*time.Minute)
+	digits := extractOTPDigits(html)
+	want := []string{"0", "1", "2", "3", "4", "5"}
+	if len(digits) != len(want) {
+		t.Fatalf("casillas OTP = %v, want %v", digits, want)
+	}
+	for i := range want {
+		if digits[i] != want[i] {
+			t.Errorf("casilla %d = %q, want %q", i, digits[i], want[i])
+		}
+	}
+	if strings.Join(digits, "") != "012345" {
+		t.Errorf("OTP renderizado = %q, want 012345", strings.Join(digits, ""))
 	}
 }
 
@@ -200,12 +289,42 @@ func TestRenderOTPEmailEscapesDynamicValues(t *testing.T) {
 		"&amp; sesión",
 		"&lt;img src=x onerror=alert(1)&gt;",
 		"&#39;comillas&#39;",
-		"&lt;b&gt;12&amp;34&lt;/b&gt;",
 		"&lt;b&gt;&#34;arma&#34;&lt;/b&gt; &amp; más",
 	} {
 		if !strings.Contains(html, escaped) {
 			t.Errorf("HTML sin el valor escapado %q", escaped)
 		}
+	}
+
+	// El código también se escapa dentro de cada casilla (un único carácter por casilla).
+	digits := extractOTPDigits(html)
+	wantDigits := []string{"&lt;", "b", "&gt;", "1", "2", "&amp;"}
+	if len(digits) != len(wantDigits) {
+		t.Fatalf("casillas del código escapado = %v, want %v", digits, wantDigits)
+	}
+	for i := range wantDigits {
+		if digits[i] != wantDigits[i] {
+			t.Errorf("casilla escapada %d = %q, want %q", i, digits[i], wantDigits[i])
+		}
+		if strings.ContainsAny(digits[i], "<>") {
+			t.Errorf("la casilla %d contiene caracteres sin escapar: %q", i, digits[i])
+		}
+	}
+
+	// Un código de seis caracteres malicioso no puede inyectar etiquetas ni atributos.
+	six := renderOTPEmail("Vista previa", "Título", "Introducción", `<b>&"'`, 10*time.Minute)
+	gotSix := extractOTPDigits(six)
+	wantSix := []string{"&lt;", "b", "&gt;", "&amp;", "&#34;", "&#39;"}
+	if len(gotSix) != len(wantSix) {
+		t.Fatalf("casillas del código malicioso = %v, want %v", gotSix, wantSix)
+	}
+	for i := range wantSix {
+		if gotSix[i] != wantSix[i] {
+			t.Errorf("casilla maliciosa %d = %q, want %q", i, gotSix[i], wantSix[i])
+		}
+	}
+	if regexp.MustCompile(`<b[\s>]`).MatchString(six) {
+		t.Error("el código malicioso inyectó una etiqueta <b>")
 	}
 }
 
@@ -299,13 +418,19 @@ func TestResendSendOTPPayload(t *testing.T) {
 			}
 			for _, want := range []string{
 				tc.wantTitle,
-				">" + code + "</td>",
 				"Este código vence en 7 minutos y solo puede utilizarse una vez.",
 				"enviado automáticamente por GATEWAY",
 			} {
 				if !strings.Contains(payload.HTML, want) {
 					t.Errorf("html del payload sin %q", want)
 				}
+			}
+			payloadDigits := extractOTPDigits(payload.HTML)
+			if len(payloadDigits) != 6 || strings.Join(payloadDigits, "") != code {
+				t.Errorf("casillas OTP en payload = %v, want 6 con %s", payloadDigits, code)
+			}
+			if strings.Contains(payload.HTML, ">"+code+"</td>") {
+				t.Error("el html del payload no debe contener el OTP como bloque único")
 			}
 			if strings.Contains(payload.HTML, "10 minutos") {
 				t.Error("el html del payload no debe usar una caducidad fija de 10 minutos")

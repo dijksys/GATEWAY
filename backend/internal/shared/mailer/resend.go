@@ -131,12 +131,27 @@ func expiryNotice(expiresIn time.Duration) string {
 	return fmt.Sprintf("Este código vence en %d minutos y solo puede utilizarse una vez.", minutes)
 }
 
+// otpBoxCount es el número de casillas del OTP en el correo.
+const otpBoxCount = 6
+
+// otpCodeDigits separa el OTP en un elemento por casilla, conservando ceros iniciales.
+// El emisor real siempre entrega seis dígitos ASCII; si llegara algo más corto se
+// completan casillas vacías y si llegara más largo solo se usan los seis primeros.
+func otpCodeDigits(code string) []string {
+	runes := []rune(code)
+	digits := make([]string, otpBoxCount)
+	for i := 0; i < otpBoxCount && i < len(runes); i++ {
+		digits[i] = string(runes[i])
+	}
+	return digits
+}
+
 type otpEmailData struct {
-	Preheader string
-	Title     string
-	Intro     string
-	Code      string
-	Expiry    string
+	Preheader  string
+	Title      string
+	Intro      string
+	CodeDigits []string
+	Expiry     string
 }
 
 // otpEmailHTML es la única plantilla para login y registro; solo cambian los textos.
@@ -176,9 +191,18 @@ const otpEmailHTML = `<!doctype html>
                           <td style="padding-top:12px;font-size:15px;line-height:24px;color:#6B7280;">{{.Intro}}</td>
                         </tr>
                       </table>
-                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;margin-top:28px;border-collapse:separate;background-color:#F3F4F6;border:1px solid #E5E7EB;border-radius:12px;">
+                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;margin-top:28px;border-collapse:collapse;">
                         <tr>
-                          <td align="center" style="padding:22px 12px;font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:34px;line-height:40px;font-weight:700;letter-spacing:6px;color:#111827;white-space:nowrap;">{{.Code}}</td>
+                          <td align="center" style="padding:0;">
+                            <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="border-collapse:separate;border-spacing:0;margin:0 auto;">
+                              <tr>
+                                {{- range $index, $digit := .CodeDigits}}
+                                {{- if $index}}<td width="4" height="46" class="otp-gap" style="width:4px;height:46px;padding:0;font-size:0;line-height:0;"></td>{{end}}
+                                <td width="30" height="44" align="center" valign="middle" class="otp-digit" style="width:30px;height:44px;padding:0;background-color:#FFFFFF;border:1px solid #D1D5DB;border-radius:10px;font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:22px;line-height:22px;font-weight:700;color:#111827;text-align:center;vertical-align:middle;mso-line-height-rule:exactly;">{{$digit}}</td>
+                                {{- end}}
+                              </tr>
+                            </table>
+                          </td>
                         </tr>
                       </table>
                       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
@@ -212,11 +236,11 @@ var otpEmailTemplate = template.Must(template.New("otp_email").Parse(otpEmailHTM
 func renderOTPEmail(preheader, title, intro, code string, expiresIn time.Duration) string {
 	var buf bytes.Buffer
 	data := otpEmailData{
-		Preheader: preheader,
-		Title:     title,
-		Intro:     intro,
-		Code:      code,
-		Expiry:    expiryNotice(expiresIn),
+		Preheader:  preheader,
+		Title:      title,
+		Intro:      intro,
+		CodeDigits: otpCodeDigits(code),
+		Expiry:     expiryNotice(expiresIn),
 	}
 	// La plantilla es constante y solo recibe cadenas; escribir en bytes.Buffer no falla.
 	_ = otpEmailTemplate.Execute(&buf, data)
