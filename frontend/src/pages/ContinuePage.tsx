@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Loader2, LogOut } from "lucide-react";
-import { AuthLayout, secondaryButtonClass } from "../components/AuthLayout";
+import { AuthLayout, dangerButtonClass } from "../components/AuthLayout";
 import { useAuth } from "../context/AuthContext";
 
 export default function ContinuePage() {
@@ -32,7 +32,7 @@ export default function ContinuePage() {
         <p className="mt-0.5 truncate text-sm text-zinc-500">{user.email}</p>
       </div>
 
-      <button type="button" onClick={handleLogout} disabled={loading} className={secondaryButtonClass}>
+      <button type="button" onClick={handleLogout} disabled={loading} className={dangerButtonClass}>
         {loading ? <Loader2 className="size-4 animate-spin" /> : <LogOut className="size-4" />}
         Cerrar sesión
       </button>

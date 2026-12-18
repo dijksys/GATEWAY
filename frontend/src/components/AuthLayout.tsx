@@ -59,3 +59,6 @@ export const primaryButtonClass =
 
 export const secondaryButtonClass =
   "inline-flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-200 bg-white px-4 py-3 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50 focus:outline-none focus-visible:ring-4 focus-visible:ring-zinc-900/10 disabled:cursor-not-allowed disabled:opacity-60";
+
+export const dangerButtonClass =
+  "inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#DC2626] px-4 py-3 text-sm font-medium text-white shadow-sm transition-colors hover:bg-[#B91C1C] active:bg-[#991B1B] focus:outline-none focus-visible:ring-4 focus-visible:ring-[#DC2626]/30 disabled:cursor-not-allowed disabled:bg-[#DC2626]/55 disabled:text-white/90 disabled:shadow-none disabled:hover:bg-[#DC2626]/55 disabled:active:bg-[#DC2626]/55";

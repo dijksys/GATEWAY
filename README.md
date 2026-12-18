@@ -42,7 +42,7 @@ Endpoints principales bajo `/api/v1`:
 | POST | `/api/v1/auth/login/verify-otp` | Verifica OTP y crea la sesión |
 | GET | `/api/v1/auth/providers` | Indica qué proveedores alternativos están configurados (`{ "google": true|false }`) sin revelar secretos |
 | GET | `/api/v1/auth/google/start` | Inicia el flujo OAuth/OIDC con Google (genera state, nonce y PKCE y redirige a Google) |
-| GET | `/api/v1/auth/google/callback` | Callback de Google: valida identidad, vincula/crea el usuario local, crea la sesión y redirige a `/continue` |
+| GET | `/api/v1/auth/google/callback` | Callback de Google: valida la identidad, autentica una cuenta Google existente o crea una nueva; rechaza cuentas locales por coincidencia de email y redirige a `/continue` o `/login?error=...` |
 | GET | `/api/v1/auth/me` | Devuelve el usuario autenticado (requiere cookie `auth_session`) |
 | POST | `/api/v1/auth/logout` | Revoca la sesión en la base de datos y borra la cookie (igual para OTP y Google) |
 
@@ -232,15 +232,49 @@ GATEWAY ofrece dos métodos que conviven y comparten la misma sesión local (`au
 2. `GET /api/v1/auth/google/start` genera `state` y `nonce` con `crypto/rand` y un `code_verifier` PKCE con `golang.org/x/oauth2` (`S256`). Guarda los tres valores en cookies temporales propias de GATEWAY (`gw_google_state`, `gw_google_nonce`, `gw_google_pkce`), `HttpOnly`, `SameSite=Lax`, `Path=/api/v1/auth/google/callback`, `Secure` según `COOKIE_SECURE` y 10 minutos de vida, y redirige a Google con los scopes mínimos `openid email profile`.
 3. Google devuelve al callback configurado en `GOOGLE_REDIRECT_URL`. El backend exige que las tres cookies y el parámetro `state` estén presentes, compara `state` en tiempo constante y borra siempre las cookies temporales (éxito, cancelación o error).
 4. El backend intercambia el `code` incluyendo el `code_verifier` (PKCE) y verifica criptográficamente el ID token con `github.com/coreos/go-oidc/v3/oidc` (firma, emisor, audiencia = `GOOGLE_CLIENT_ID`, expiración). Además comprueba `nonce`, que `sub` exista, que el email sea válido y que `email_verified` sea `true`. No se usan tokens de Google como sesión ni se guardan access/refresh tokens.
-5. Resolución transaccional del usuario local (migración `002_google_oauth.sql`, tabla `user_identities`):
-   - Si ya existe la identidad `(provider='google', provider_subject=sub)`, se autentica su usuario local.
-   - Si no existe y hay un usuario local con el mismo email normalizado y `email_verified=true`, se vincula la identidad a ese usuario sin duplicarlo y **sin sobrescribir su nombre ni su email**.
-   - Si el usuario local existe pero `email_verified=false`, no se vincula: se rechaza con `google_oauth_email_unverified`.
-   - Si no existe usuario, se crea con el email verificado de Google, `email_verified=true` y el nombre del perfil normalizado (o `Usuario de Google` si no es utilizable); la identidad se crea en la misma transacción.
-   - Restricciones `UNIQUE(provider, provider_subject)` y `UNIQUE(provider, user_id)` más reintentos ante conflictos evitan duplicados en callbacks concurrentes.
+5. Resolución transaccional del usuario local (migraciones `002_google_oauth.sql` y `003_google_identity_origin.sql`, tabla `user_identities`):
+   - Si ya existe la identidad `(provider='google', provider_subject=sub)` con `link_origin` `google_signup` o `explicit`, se autentica su usuario local usando siempre el `sub` (nunca el email) y sin sobrescribir nombre ni correo.
+   - Si el `sub` existe con `link_origin` `legacy_auto_link` o `needs_review`, se rechaza con `google_oauth_account_exists`; nunca se convierte silenciosamente en una vinculación válida.
+   - Si no existe una identidad válida para ese `sub` y existe cualquier usuario local con el mismo email normalizado (verificado o no), se rechaza con `google_oauth_account_exists`. **No se crea ni modifica ninguna fila de `user_identities`**, no se modifica el usuario local y no se crea sesión.
+   - Solo si no existe cuenta local con ese email se crea el usuario con `email_verified=true` y el nombre normalizado del perfil (o `Usuario de Google` si no es utilizable) junto con su identidad `link_origin='google_signup'` dentro de la misma transacción.
+   - Restricciones `UNIQUE(provider, provider_subject)` y `UNIQUE(provider, user_id)` más reintentos ante conflictos evitan duplicados en callbacks concurrentes y nunca convierten un conflicto en autenticación exitosa.
 6. Se crea una sesión propia de GATEWAY con el mismo mecanismo que OTP (`sessions` guarda solo el hash del token) y se emite la cookie `auth_session` `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` según configuración, como cookie de sesión volátil (sin `Max-Age`/`Expires`, equivalente a `remember_me=false`, porque el botón de Google está antes del checkbox «Recordarme»).
 7. El backend responde con `303 See Other` a `FRONTEND_ORIGIN/continue`. El frontend recarga, `AuthContext` consulta `GET /api/v1/auth/me` y `ContinuePage` muestra el nombre y correo del usuario local. «Cerrar sesión» llama a `/api/v1/auth/logout` y revoca la sesión local.
-8. Errores: el backend redirige a `FRONTEND_ORIGIN/login?error=<código>` con códigos estables (`google_oauth_cancelled`, `google_oauth_failed`, `google_oauth_not_configured`, `google_oauth_email_unverified`). El frontend solo traduce códigos de una lista blanca a mensajes en español, limpia el parámetro `error` de la URL y nunca muestra `error_description` ni detalles internos. No se acepta `return_to` ni ninguna URL de retorno arbitraria.
+8. Errores: el backend redirige a `FRONTEND_ORIGIN/login?error=<código>` con códigos estables (`google_oauth_cancelled`, `google_oauth_failed`, `google_oauth_not_configured`, `google_oauth_account_exists`). El frontend solo traduce códigos de una lista blanca a mensajes en español, limpia el parámetro `error` de la URL y nunca muestra `error_description` ni detalles internos. No se acepta `return_to` ni ninguna URL de retorno arbitraria.
+
+### Política de cuentas y procedencia de identidades
+
+- **Passwordless OTP** autentica las cuentas creadas para ese método mediante el código enviado al correo.
+- **Google** autentica únicamente cuentas creadas originalmente con Google (`link_origin='google_signup'`) o identidades vinculadas mediante un flujo explícito y autenticado en el futuro (`link_origin='explicit'`).
+- **La coincidencia de un email verificado de Google no provoca vinculación automática.** Si una persona intenta entrar con Google usando un correo que ya pertenece a una cuenta local (OTP), GATEWAY rechaza el acceso con `google_oauth_account_exists`, no crea ni modifica identidades, no modifica el usuario local y no crea sesión. Debe iniciar sesión con el código enviado por correo electrónico.
+- Una cuenta local pendiente de verificación (`email_verified=false`) tampoco se vincula ni recibe sesión; recibe el mismo error controlado y debe completar el registro/validación por correo.
+- **La vinculación explícita de métodos de autenticación no está disponible todavía.** El valor `explicit` queda reservado en la base de datos para una funcionalidad futura; la interfaz no ofrece ni promete esa opción.
+- Este bloqueo no impone restricciones simétricas al flujo OTP sobre cuentas creadas con Google: el alcance es impedir que el callback de Google convierta silenciosamente una cuenta OTP en una cuenta accesible por Google.
+
+La migración incremental `003_google_identity_origin.sql` añade `user_identities.link_origin` (`VARCHAR(32)`, `NOT NULL` y `CHECK` sobre `google_signup`, `explicit`, `legacy_auto_link`, `needs_review`) y clasifica las filas existentes de forma conservadora:
+
+- `google_signup`: identidad Google creada en la misma transacción que el usuario (mismo `created_at`, timestamp de transacción de PostgreSQL).
+- `legacy_auto_link`: identidad Google creada después del usuario local, consistente con el antiguo vínculo automático por email.
+- `needs_review`: cualquier caso ambiguo que no cumpla las condiciones anteriores.
+- `explicit`: reservado para futuras vinculaciones explícitas; la migración no lo asigna.
+
+Las identidades `legacy_auto_link` y `needs_review` no autentican y se rechazan con `google_oauth_account_exists`. La migración no borra usuarios, identidades, sesiones ni datos de autenticación. Para auditar localmente los casos pendientes (sin incluir secretos ni tokens):
+
+```sql
+SELECT i.id AS identity_id,
+       i.user_id,
+       u.email,
+       i.provider_subject,
+       i.link_origin,
+       u.created_at AS user_created_at,
+       i.created_at AS identity_created_at
+FROM user_identities i
+JOIN users u ON u.id = i.user_id
+WHERE i.link_origin IN ('legacy_auto_link', 'needs_review')
+ORDER BY i.created_at;
+```
+
+Revisa manualmente cada fila antes de cambiar su clasificación; no la marques como `google_signup` o `explicit` sin verificar la titularidad de la cuenta y un flujo de vinculación autenticado. No elimines ni desactives sesiones existentes como parte de la migración.
 
 ### Prueba local de Google OAuth (sin dominio público)
 
@@ -323,7 +357,7 @@ Procedimiento manual de prueba local:
 10. Recarga `/continue` y confirma que la sesión sigue activa.
 11. Cierra sesión y comprueba que vuelve a `http://localhost:3000/login`.
 12. Repite la prueba desde `/register` con una cuenta Google nueva y confirma que el usuario se crea una sola vez.
-13. Prueba también un email local OTP ya verificado (`email_verified=true`) y una cuenta local pendiente de verificación (`email_verified=false`) para comprobar las políticas de vinculación.
+13. Prueba también un email de una cuenta local creada con OTP (verificada) y una cuenta local pendiente de verificación (`email_verified=false`): ambos deben rechazar el acceso con Google con el mensaje de usar el código por correo, sin crear sesión ni identidad. Un usuario nuevo de Google sí debe crear su cuenta e identidad `google_signup` una sola vez.
 
 No uses `docker compose down -v` en este procedimiento.
 
@@ -498,7 +532,7 @@ docker compose config
 | Google rechaza el acceso de un usuario (`access_blocked` / cuenta no autorizada) | La app está en modo pruebas y la cuenta no está en Test users, o la audiencia no incluye al usuario | Añade la cuenta en Audience → Test users mientras esté en pruebas o publica/verifica la app según corresponda |
 | El callback de Google no llega a Go (404 o lo atiende el frontend) | El proxy no entrega `/api/v1/auth/google/callback` al backend o `GOOGLE_REDIRECT_URL` apunta a un host/ruta incorrectos | Comprueba que Vite (o el proxy inverso) reenvía `/api/v1` a `backend:8080`; usa la URL pública con `/api/v1/auth/google/callback` y no una ruta de React |
 | Las cookies no persisten tras el callback o hay `state` inválido | `COOKIE_SECURE=true` sobre HTTP, dominio distinto entre inicio y callback, cookies bloqueadas o más de 10 minutos entre inicio y callback | En local usa `COOKIE_SECURE=false` y `http://localhost:3000`; en producción usa HTTPS con `COOKIE_SECURE=true`. No mezcles `localhost` y otro host entre `/start` y el callback; repite el flujo desde el botón |
-| `google_oauth_email_unverified` al entrar con Google | Existe un usuario local con ese correo pero `email_verified=false` | GATEWAY no vincula automáticamente cuentas sin verificar. Completa el registro con el código OTP o usa otro método/correo |
+| `google_oauth_account_exists` al entrar con Google | Ya existe una cuenta local (OTP) con ese correo, o la identidad Google es heredada (`legacy_auto_link`/`needs_review`) | GATEWAY no vincula automáticamente cuentas por email. Inicia sesión con el código OTP enviado por correo. Si la identidad es heredada o ambigua, revisa la fila con la consulta de auditoría de la sección de Google y no la marques como válida sin verificar la cuenta |
 | El acceso con Google no aparece o `/api/v1/auth/providers` devuelve `google: false` | `GOOGLE_OAUTH_ENABLED=false` o faltan credenciales en el backend | Configura las cuatro variables `GOOGLE_*` en `.env` y recrea el backend (`docker compose up -d --force-recreate backend`). El flujo OTP funciona aunque Google esté desactivado |
 | El backend no arranca tras activar Google | `GOOGLE_OAUTH_ENABLED=true` con `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` o `GOOGLE_REDIRECT_URL` ausentes o URL inválida | Completa las tres variables; la URL de callback debe ser absoluta `http`/`https` y sin fragmento. Revisa `docker compose logs backend` |
 

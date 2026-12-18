@@ -123,6 +123,13 @@ func (r *Repository) DeleteSession(ctx context.Context, id string) error {
 
 var errGoogleLinkConflict = errors.New("google identity link conflict")
 
+const (
+	googleLinkOriginSignup         = "google_signup"
+	googleLinkOriginExplicit       = "explicit"
+	googleLinkOriginLegacyAutoLink = "legacy_auto_link"
+	googleLinkOriginNeedsReview    = "needs_review"
+)
+
 const googleUserColumns = `u.id::text, u.email, u.full_name, u.email_verified, u.created_at, u.updated_at`
 
 func scanGoogleUser(row pgx.Row) (users.User, error) {
@@ -139,9 +146,10 @@ func isUniqueViolation(err error) bool {
 }
 
 // ResolveGoogleUser resuelve la cuenta local para una identidad de Google verificada.
-// Orden: identidad (provider, sub) ya vinculada -> usuario local con el mismo email
-// verificado -> usuario nuevo con su identidad. Reintenta ante conflictos de unicidad
-// por carreras concurrentes.
+// Orden: identidad (provider, sub) con origen permitido -> rechazo si la identidad es
+// heredada/ambigua -> rechazo si existe cualquier usuario local con el email -> solo si
+// no existe cuenta local, creación atómica de usuario e identidad google_signup.
+// Nunca vincula automáticamente una cuenta local por coincidencia de email.
 func (r *Repository) ResolveGoogleUser(ctx context.Context, subject, email, fullName string) (users.User, error) {
 	const maxAttempts = 4
 	var lastErr error
@@ -166,13 +174,14 @@ func (r *Repository) resolveGoogleUserOnce(ctx context.Context, subject, email, 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// 1. Identidad de Google ya vinculada: se usa siempre el subject como identificador.
+	// 1. Identidad de Google válida: se usa siempre el subject como identificador.
 	user, err := scanGoogleUser(tx.QueryRow(ctx,
 		`SELECT `+googleUserColumns+`
 		 FROM user_identities i
 		 JOIN users u ON u.id = i.user_id
-		 WHERE i.provider = $1 AND i.provider_subject = $2`,
-		googleProviderName, subject,
+		 WHERE i.provider = $1 AND i.provider_subject = $2
+		   AND i.link_origin IN ($3, $4)`,
+		googleProviderName, subject, googleLinkOriginSignup, googleLinkOriginExplicit,
 	))
 	switch {
 	case err == nil:
@@ -181,36 +190,33 @@ func (r *Repository) resolveGoogleUserOnce(ctx context.Context, subject, email, 
 		return users.User{}, err
 	}
 
-	// 2. Usuario local con el mismo email normalizado.
-	user, err = scanGoogleUser(tx.QueryRow(ctx,
-		`SELECT `+googleUserColumns+` FROM users u WHERE u.email = $1`, email,
-	))
+	// 2. El subject existe con un origen no autorizado (legacy o ambiguo): no se
+	// convierte silenciosamente en válido ni se autentica al usuario.
+	var existingOrigin string
+	err = tx.QueryRow(ctx,
+		`SELECT link_origin FROM user_identities WHERE provider = $1 AND provider_subject = $2`,
+		googleProviderName, subject,
+	).Scan(&existingOrigin)
 	switch {
 	case err == nil:
-		if !user.EmailVerified {
-			// No se vincula automáticamente una cuenta local sin verificar.
-			return users.User{}, ErrGoogleAccountUnverified
-		}
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO user_identities (user_id, provider, provider_subject, email_at_link)
-			 VALUES ($1::uuid, $2, $3, $4)`,
-			user.ID, googleProviderName, subject, email,
-		); err != nil {
-			if isUniqueViolation(err) {
-				return users.User{}, errGoogleLinkConflict
-			}
-			return users.User{}, err
-		}
-		if err := tx.Commit(ctx); err != nil {
-			return users.User{}, err
-		}
-		// Se conserva el usuario local existente (email y full_name sin cambios).
-		return user, nil
+		return users.User{}, ErrGoogleAccountExists
 	case !errors.Is(err, pgx.ErrNoRows):
 		return users.User{}, err
 	}
 
-	// 3. Usuario nuevo + identidad Google dentro de la misma transacción.
+	// 3. Cualquier cuenta local con el mismo email (verificada o no) bloquea el acceso
+	// con Google: no se vincula automáticamente ni se modifica al usuario.
+	_, err = scanGoogleUser(tx.QueryRow(ctx,
+		`SELECT `+googleUserColumns+` FROM users u WHERE u.email = $1`, email,
+	))
+	switch {
+	case err == nil:
+		return users.User{}, ErrGoogleAccountExists
+	case !errors.Is(err, pgx.ErrNoRows):
+		return users.User{}, err
+	}
+
+	// 4. Sin cuenta local: usuario nuevo + identidad google_signup en la misma transacción.
 	user, err = scanGoogleUser(tx.QueryRow(ctx,
 		`INSERT INTO users (email, full_name, email_verified)
 		 VALUES ($1, $2, TRUE)
@@ -224,9 +230,9 @@ func (r *Repository) resolveGoogleUserOnce(ctx context.Context, subject, email, 
 		return users.User{}, err
 	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO user_identities (user_id, provider, provider_subject, email_at_link)
-		 VALUES ($1::uuid, $2, $3, $4)`,
-		user.ID, googleProviderName, subject, email,
+		`INSERT INTO user_identities (user_id, provider, provider_subject, email_at_link, link_origin)
+		 VALUES ($1::uuid, $2, $3, $4, $5)`,
+		user.ID, googleProviderName, subject, email, googleLinkOriginSignup,
 	); err != nil {
 		if isUniqueViolation(err) {
 			return users.User{}, errGoogleLinkConflict
