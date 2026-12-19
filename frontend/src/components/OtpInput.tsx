@@ -1,5 +1,12 @@
 import { useEffect, useRef } from "react";
-import type { ChangeEvent, ClipboardEvent, CSSProperties, FocusEvent, KeyboardEvent } from "react";
+import type {
+  AnimationEvent as ReactAnimationEvent,
+  ChangeEvent,
+  ClipboardEvent,
+  CSSProperties,
+  FocusEvent,
+  KeyboardEvent,
+} from "react";
 
 const LENGTH = 6;
 
@@ -42,6 +49,7 @@ export function OtpInput({
   statusRef.current = status;
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
+  const interactedDuringErrorRef = useRef(false);
 
   const locked = disabled || status === "verifying" || status === "success";
 
@@ -57,6 +65,31 @@ export function OtpInput({
       active.blur();
     }
   }, [status]);
+
+  // Mientras dura la sacudida de error, registra cualquier interacción del usuario para no robarle el foco.
+  useEffect(() => {
+    if (status !== "error") return;
+    interactedDuringErrorRef.current = false;
+    const markInteraction = () => {
+      interactedDuringErrorRef.current = true;
+    };
+    document.addEventListener("pointerdown", markInteraction, true);
+    return () => {
+      document.removeEventListener("pointerdown", markInteraction, true);
+    };
+  }, [status]);
+
+  const handleShakeEnd = (event: ReactAnimationEvent<HTMLDivElement>) => {
+    if (event.animationName !== "otp-shake" || event.target !== event.currentTarget) return;
+    if (statusRef.current !== "error" || digitsRef.current !== "") return;
+    if (interactedDuringErrorRef.current) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement) return;
+    const first = inputsRef.current[0];
+    if (!first || first.disabled) return;
+    first.focus();
+    first.select();
+  };
 
   const focusAt = (index: number) => {
     const target = inputsRef.current[Math.max(0, Math.min(LENGTH - 1, index))];
@@ -142,6 +175,7 @@ export function OtpInput({
       className={`flex items-center justify-center gap-2 sm:gap-2.5 ${
         status === "error" ? "animate-otp-shake" : ""
       }`}
+      onAnimationEnd={handleShakeEnd}
     >
       {Array.from({ length: LENGTH }, (_, index) => (
         <input

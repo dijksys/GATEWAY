@@ -20,11 +20,16 @@ type Step = "details" | "otp";
 
 // 65 ms de stagger * 5 + 420 ms de animacion = 745 ms; se redondea a 800 ms.
 const SUCCESS_ANIMATION_MS = 800;
+const OTP_CLEAR_ERROR_CODES = new Set(["invalid_otp", "otp_expired", "too_many_attempts"]);
 
 function errorMessage(error: unknown): string {
   return error instanceof ApiError
     ? error.message
     : "Ocurrió un error inesperado. Intenta de nuevo.";
+}
+
+function shouldClearOtpInput(error: unknown): boolean {
+  return error instanceof ApiError && OTP_CLEAR_ERROR_CODES.has(error.code);
 }
 
 export default function RegisterPage() {
@@ -167,6 +172,8 @@ export default function RegisterPage() {
       // Token de un solo uso: se pide uno nuevo para el siguiente intento.
       setVerifyError(errorMessage(err));
       setOtpStatus("error");
+      setPendingCode(null);
+      if (shouldClearOtpInput(err)) setCode("");
       resetVerifyTurnstile();
     }
   };
